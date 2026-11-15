@@ -11,6 +11,7 @@ into Source 1 games such as Garry's Mod. The sidebar groups them under
 
 - **Models > Model port** turns Source 2 models into a compiled, verified addon.
 - **Materials > Material port** ports brush materials on their own.
+- **Materials > Texture set port** builds materials from loose PNG or TGA textures.
 - **Materials > Hotspot editor** edits trim-sheet regions.
 - **Sounds > Soundscape port** ports soundscapes with their sound events and sounds.
 
@@ -142,6 +143,22 @@ measure, and the full-resolution colour goes on top as an additive `$detail` lay
 the game draws every pixel of it. `%tooltexture` keeps the thumbnail in colour.
 Materials that read base alpha, such as glass, cutouts and decals, cannot be layered
 and only keep their compile scale.
+
+## Build materials from loose textures
+
+Open **Materials > Texture set port** for textures that have no `.vmat` any more,
+such as Source 2 textures repainted and exported from Substance Painter. Point it at
+the folder; files are grouped by name, so `body_color.png`, `body_normal_directx.png`,
+`body_roughness.png`, `body_metal.png`, `body_ao.png` and `body_emissive.png` become
+`body.vmt` and its VTFs, built exactly as the Model port builds model materials.
+**Material folder** is the folder inside `materials` the VMTs go to and point at, so
+set it to the folder the model's `$cdmaterials` names. Subfolders are mirrored below
+it. A packed `_orm` map is split into its three channels. When two files claim one
+role, such as `_metal` beside `_metallic` after a change of export preset, the newest
+one wins and the report names the other. A normal named `_directx` or `_dx` keeps its
+green channel; any other normal is flipped from Source 2's convention. Filenames say
+nothing about transparency, so it is set once for the whole run. **Scan only** lists
+how the files grouped without writing anything.
 
 Reflections on a bumped brush are masked by the normal map's alpha, because the
 engine discards `$envmapmask` whenever `$bumpmap` is set. The port bakes the

@@ -2,7 +2,8 @@
 
 Native C# porting of Source 2 models and materials into Source 1 addons. It adds
 **Models > Model port** and **Materials > Material port** to the sidebar, and
-`porting/models` and `porting/materials` to the CLI and MCP.
+`porting/models` and `porting/materials` to the CLI and MCP, plus **Materials > Texture
+set port** (`porting/textures`), which builds materials from loose PBR textures.
 
 | Folder | Holds |
 | --- | --- |
