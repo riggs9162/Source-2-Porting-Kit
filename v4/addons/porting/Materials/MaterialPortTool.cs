@@ -173,7 +173,9 @@ public sealed class MaterialPortTool : ITool
         {
             var nested = Path.Combine(path, "materials");
             var root = Directory.Exists(nested) ? nested : path;
-            return VmatParser.FindVmats(path).Select(vmat => Loose(vmat, root)).ToList();
+            var vmats = VmatParser.FindVmats(path);
+            if (vmats.Count == 0) throw new InvalidDataException($"No .vmat files found in {path}. A folder source must hold exported materials.");
+            return vmats.Select(vmat => Loose(vmat, root)).ToList();
         }
         if (!File.Exists(path)) throw new FileNotFoundException($"Material not found: {path}");
         return Path.GetExtension(path).ToLowerInvariant() switch
