@@ -20,7 +20,7 @@ public sealed class MaterialPortTool : ITool
     public ToolDefinition Definition { get; } = new("Material port", "Materials",
         "Ports Source 2 brush materials from a VPK, a loose .vmat/.vmat_c or an exported folder into a game-ready materials tree.",
         [
-            new("sources", "Materials", ParameterKind.Lines, Required: true, Description: "One per line: vpk:<vpk path>:<resource>.vmat_c, a loose .vmat or .vmat_c, or an exported folder."),
+            new("sources", "Materials", ParameterKind.Lines, Required: true, Description: "One per line: vpk:<vpk path>:<resource>.vmat_c, vpk:<vpk path>:<folder>/ for every material in a pack folder, a loose .vmat or .vmat_c, or an exported folder."),
             new("output", "Output folder", ParameterKind.Directory, Required: true, Description: "Receives the materials tree."),
             new("namespace", "Namespace", ParameterKind.Text, "ports", Description: "Folder inside materials, for example my_addon/props."),
             new("resolution", "Maximum resolution", ParameterKind.Choice, "original", Choices: ["512", "1024", "2048", "4096", "original"]),
@@ -52,8 +52,8 @@ public sealed class MaterialPortTool : ITool
         var space = Resources.NormalizeNamespace(arguments.Text("namespace"));
         var problem = Resources.NamespaceProblem(space);
         if (problem.Length > 0) throw new InvalidDataException(problem);
-        var inputs = KeyValues.Lines(arguments.Text("sources")).Select(line => line.Trim()).Where(line => line.Length > 0).Select(Classify).ToArray();
-        if (inputs.Length == 0) throw new InvalidDataException("Name at least one material.");
+        var sources = KeyValues.Lines(arguments.Text("sources")).Select(line => line.Trim()).Where(line => line.Length > 0).Select(Classify).ToArray();
+        if (sources.Length == 0) throw new InvalidDataException("Name at least one material.");
         var output = Path.GetFullPath(arguments.Text("output"));
         var resolution = arguments.Text("resolution");
         var clamp = resolution == "original" ? 0 : int.Parse(resolution, System.Globalization.CultureInfo.InvariantCulture);
@@ -64,11 +64,25 @@ public sealed class MaterialPortTool : ITool
         var artifacts = new List<Artifact>();
         var failures = 0;
         var files = 0;
-        for (var index = 0; index < inputs.Length; index++)
+        var inputs = new List<Input>();
+        foreach (var source in sources)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                inputs.AddRange(await Expand(source, run));
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                failures++;
+                Fail(source, exception, context, brushes);
+            }
+        }
+        for (var index = 0; index < inputs.Count; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var input = inputs[index];
-            context.Report((double)index / inputs.Length, $"Porting {input.Source}");
+            context.Report((double)index / inputs.Count, $"Porting {input.Source}");
             try
             {
                 foreach (var prepared in await Prepare(input, run))
@@ -80,8 +94,7 @@ public sealed class MaterialPortTool : ITool
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
                 failures++;
-                context.Log($"{input.Source}: {exception.Message}", LogLevel.Error);
-                brushes.Add(new JsonObject { ["resource"] = input.Resource ?? input.Source, ["status"] = "failed", ["reason"] = exception.Message, ["layers"] = new JsonArray() });
+                Fail(input, exception, context, brushes);
             }
         }
         var report = Path.Combine(context.OutputDirectory, "material-report.json");
@@ -90,8 +103,38 @@ public sealed class MaterialPortTool : ITool
         artifacts.Add(new(Path.Combine(output, "materials"), "Materials folder", "directory"));
         context.Report(1.0, "Done");
         var summary = $"{brushes.Count - failures} of {brushes.Count} materials ported, {files} files written";
-        if (failures > 0 && failures == inputs.Length) throw new InvalidDataException("No material could be ported. " + summary);
+        if (failures > 0 && failures == brushes.Count) throw new InvalidDataException("No material could be ported. " + summary);
         return new(summary, artifacts, JsonSerializer.SerializeToElement(new { brushes = brushes.Count, failures, files }));
+    }
+
+    private static void Fail(Input input, Exception exception, ToolContext context, JsonArray brushes)
+    {
+        context.Log($"{input.Source}: {exception.Message}", LogLevel.Error);
+        brushes.Add(new JsonObject { ["resource"] = input.Resource ?? input.Source, ["status"] = "failed", ["reason"] = exception.Message, ["layers"] = new JsonArray() });
+    }
+
+    /// <summary>Splits a pack line that names a folder into one line per material under it.</summary>
+    /// <remarks>
+    /// The viewer's path filter is a starts-with match, so exporting a folder in one run decodes every material into the same folder,
+    /// where maps of different materials overwrite each other under shared filenames. The materials are listed first and then exported
+    /// one at a time. Pack paths are lower case and the filter is case sensitive, so the folder is lowered to match.
+    /// </remarks>
+    private static async Task<IReadOnlyList<Input>> Expand(Input input, Run run)
+    {
+        const string compiled = ".vmat_c";
+        if (input.Vpk is null || input.Resource!.EndsWith(compiled, StringComparison.OrdinalIgnoreCase)) return [input];
+        if (!File.Exists(input.Vpk)) throw new FileNotFoundException($"VPK not found: {input.Vpk}");
+        var folder = input.Resource.ToLowerInvariant();
+        var names = new SortedSet<string>(StringComparer.Ordinal);
+        await Viewer(["-i", input.Vpk, "-l", "-e", "vmat_c", "-f", folder], run.Tool.OutputDirectory, run, line =>
+        {
+            var end = line.LastIndexOf(compiled, StringComparison.Ordinal);
+            if (end < 0) return;
+            var name = line[..(end + compiled.Length)].Trim();
+            if (name.StartsWith(folder, StringComparison.Ordinal)) lock (names) names.Add(name);
+        });
+        if (names.Count == 0) throw new InvalidDataException($"No materials found under {input.Resource} in {Path.GetFileName(input.Vpk)}.");
+        return [.. names.Select(name => new Input($"vpk:{input.Vpk}:{name}", input.Vpk, name, null))];
     }
 
     private static Input Classify(string line)
@@ -100,8 +143,9 @@ public sealed class MaterialPortTool : ITool
         if (!text.StartsWith("vpk:", StringComparison.OrdinalIgnoreCase)) return new(text, null, null, text);
         var body = text[4..];
         var at = body.IndexOf(".vpk:", StringComparison.OrdinalIgnoreCase);
-        if (at < 0) throw new InvalidDataException($"Expected vpk:<vpk path>:<resource>.vmat_c, got: {line}");
-        return new(text, body[..(at + 4)], body[(at + 5)..].Trim().Replace('\\', '/').TrimStart('/'), null);
+        var resource = at < 0 ? "" : body[(at + 5)..].Trim().Replace('\\', '/').TrimStart('/');
+        if (resource.Length == 0) throw new InvalidDataException($"Expected vpk:<vpk path>:<resource>.vmat_c or vpk:<vpk path>:<folder>/, got: {line}");
+        return new(text, body[..(at + 4)], resource, null);
     }
 
     private static string Locate(string? explicitPath, string? setting)

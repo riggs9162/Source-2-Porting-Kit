@@ -114,6 +114,8 @@ conflicting files.
 
 Open **Materials > Material port** for materials that belong to brushes and faces,
 using `vpk:<vpk path>:<resource>.vmat_c`, a loose material, or an exported folder.
+A pack line that names a folder, such as `vpk:<vpk path>:materials/tiles/`, ports
+every material under it.
 Every material becomes `LightmappedGeneric` with stock surface properties, every
 blend layer as its own material, and decals and glass kept. A material with an
 authored normal map always ships its `$bumpmap`. Brushes get no Phong, because the
