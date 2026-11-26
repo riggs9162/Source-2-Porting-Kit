@@ -318,10 +318,12 @@ internal sealed class HotspotEditor : UserControl
             var loaded = await Task.Run(() =>
             {
                 var vmt = material ? dialog.FileName : MaterialFiles.MaterialFor(dialog.FileName) ?? "";
-                // A material loads as itself, so a layered brush VMT previews its colour at the size of its black $basetexture.
+                // A material loads as itself, so a brush VMT whose base texture repeats previews at the size the repeat stands for.
                 if (material && MaterialFiles.TextureFor(vmt) is null) throw new InvalidDataException("Could not find this material's base texture.");
                 var texture = material ? vmt : dialog.FileName;
                 var preview = TexturePreview.Load(texture, token);
+                if (!material && vmt.Length > 0 && MaterialFiles.SheetSize(vmt, preview.Width, preview.Height) is var (repeatedWidth, repeatedHeight))
+                    preview = preview with { Width = repeatedWidth, Height = repeatedHeight };
                 try
                 {
                     var rect = vmt.Length > 0 ? MaterialFiles.RectFor(vmt) : Path.ChangeExtension(texture, ".rect");
