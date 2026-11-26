@@ -24,7 +24,7 @@ public sealed class MaterialPortTool : ITool
             new("output", "Output folder", ParameterKind.Directory, Required: true, Description: "Receives the materials tree."),
             new("namespace", "Namespace", ParameterKind.Text, "ports", Description: "Folder inside materials, for example my_addon/props."),
             new("resolution", "Maximum resolution", ParameterKind.Choice, "original", Choices: ["512", "1024", "2048", "4096", "original"]),
-            new("tool_size", "Hammer and compile size", ParameterKind.Choice, "off", Description: "Set this to the resolution your maps were built with. Hammer, compiles and hotspots then see that size while the game draws the full texture, so every brush face keeps its scale and shifts.", Choices: ["off", "512", "1024", "2048", "4096"]),
+            new("tool_size", "Hammer and compile size", ParameterKind.Choice, "off", Description: "Set this to the resolution your maps were built with. The full texture is repeated to fit that size in Hammer and in game, so every brush face keeps its scale and shifts. Draw hotspot rectangles at that size.", Choices: ["off", "512", "1024", "2048", "4096"]),
             new("brush_normals", "Brush normal maps", ParameterKind.Choice, "half", Description: "Compression breaks reflections on smooth surfaces into square blocks. Half stays uncompressed at half size, which takes the same space as compressed at full size. Full is four times that. Compressed brings the blocks back.", Choices: ["half", "full", "compressed"]),
             new("vrf", "Source2Viewer-CLI", ParameterKind.File, Description: "Leave empty to use the tools.vrf setting, then PATH.")
         ]);
@@ -347,6 +347,7 @@ public sealed class MaterialPortTool : ITool
         var built = new List<MaterialResult>();
         var written = 0;
         var failed = false;
+        var blends = BlendMaterial.Supports(entries);
         foreach (var entry in entries)
         {
             run.Port.Check();
@@ -358,6 +359,7 @@ public sealed class MaterialPortTool : ITool
             }
             var surfaceprop = BrushMaterials.Source1Surfaceprop(entry.Surfaceprop);
             var options = BrushOptions(entry, surfaceprop, run);
+            options.WriteToolCopy = blends && built.Count == 0;
             var materialPath = Resources.UnderNamespace(run.Namespace, entry.RelDir);
             var folder = Path.Combine(run.Output, "materials", materialPath);
             var result = MaterialBuilder.Build(entry.ToSource(includeTint: false), folder, entry.Name, materialPath, options, run.Port.For(entry.Name));

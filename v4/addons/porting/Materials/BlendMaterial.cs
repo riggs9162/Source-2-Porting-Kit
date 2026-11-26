@@ -9,9 +9,9 @@ namespace PortingKit.Addons.Porting;
 /// patches this material to LightmappedGeneric there and shows the first layer, which is what the plain first material already does.</para>
 /// <para>Source 1 gives both colours, both normals and the mask one set of UVs, and $basetexturetransform is not available on a blend, as
 /// <see cref="Vmt.Blend"/> says. A second layer that tiles faster is therefore repeated inside its own texture. It also means a Hammer and
-/// compile size cannot be layered over a black texture as it is on a plain brush, because a detail layer lands on top of both colours, so
-/// $basetexture has to be the small tool texture itself. That caps the first layer's colour on the blend at the tool size, while its
-/// normal and the whole second layer keep their resolution.</para>
+/// compile size cannot be reached with a transform as it is on a plain brush, so $basetexture has to be a copy of the first layer's colour
+/// at that size. That caps the first layer's colour on the blend at the Hammer size, while its normal and the whole second layer keep
+/// their resolution, since only $basetexture decides how faces are measured.</para>
 /// </remarks>
 public static class BlendMaterial
 {
@@ -54,7 +54,7 @@ public static class BlendMaterial
             bumpmap = firstBump ? $"{path}/{first.Name}_normal" : WriteFlatNormal(result);
             bumpmap2 = secondBump ? $"{path}/{layer.Name}_normal" : WriteFlatNormal(result);
         }
-        if (firstParams.GetValueOrDefault("%tooltexture") is not { } tool) tool = $"{path}/{first.Name}_color";
+        if (first.ToolTexture is not { } tool) tool = $"{path}/{first.Name}_color";
         else notes.Add("The first layer's colour is capped at the Hammer size on this blend, because a blend cannot layer a full-size texture over a small one");
         var envmap = firstParams.GetValueOrDefault("$envmap") ?? secondParams.GetValueOrDefault("$envmap");
         result.Vmt = Vmt.Blend(name, path, tool, $"{path}/{layer.Name}_color", mask, bumpmap, bumpmap2, envmap, firstBump && firstParams.ContainsKey("$envmap"), secondBump && secondParams.ContainsKey("$envmap"), surfaceprop, notes);

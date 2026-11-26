@@ -35,6 +35,7 @@ public static partial class Vmt
     private static readonly (string Title, string[] Keys)[] Sections =
     [
         ("Textures", ["$basetexture", "$basetexture2", "$blendmodulatetexture", "%tooltexture", "$detail", "$detailscale", "$detailblendmode", "$detailblendfactor", "$bumpmap", "$bumpmap2", "$phongexponenttexture", "$texture1", "$texture2", "$texture3"]),
+        ("Hammer size", ["$basetexturetransform", "$bumptransform", "$envmapmasktransform", "$decalscale"]),
         ("Shader", ["$emissionscale", "$blendemissionbycolor", "$parallaxscale", "$alphablend", "$cull"]),
         ("Phong", ["$phong", "$phongboost", "$phongexponentfactor", "$phongtint", "$phongalbedotint", "$phongfresnelranges"]),
         ("Environment map", ["$envmap", "$envmapmask", "$envmaptint", "$envmapcontrast", "$envmapsaturation", "$envmapfresnel", "$normalmapalphaenvmapmask", "$basetexturenoenvmap", "$basetexture2noenvmap", "$envmaplightscale"]),
@@ -53,6 +54,9 @@ public static partial class Vmt
     };
 
     public static HashSet<string> Capabilities(string branch) => BranchCapabilities.GetValueOrDefault(branch) ?? BranchCapabilities["hl2"];
+
+    /// <summary>Writes a texture scale with enough digits that a face hundreds of repeats from its origin still lands on the same texel.</summary>
+    private static string Ratio(double value) => value.ToString("0.#########", System.Globalization.CultureInfo.InvariantCulture);
 
     public static string Number(double value) => MaterialDefaults.Fixed(value, 3).TrimEnd('0').TrimEnd('.');
 
@@ -109,8 +113,9 @@ public static partial class Vmt
     /// reads $envmaptint in gamma space, so 0.16 is really 0.018 and multiplying it in leaves about a thousandth of the cubemap.
     /// $envmaplightscale dims reflections by the lightmap, which blacks them out in a dark room, and Garry's Mod's brush shader has
     /// no $envmapfresnel. $envmapcontrast and $envmapsaturation only restated their defaults.</para>
-    /// <para><paramref name="mappingTexture"/> makes a black texture the $basetexture and adds the colour back as a detail layer at the same
-    /// UVs, so every tool sees the black texture's size. <see cref="MaterialOptions.ToolSize"/> says why.</para>
+    /// <para><paramref name="mappingScale"/> is how many times larger the colour texture is than the size the maps were built with. Every
+    /// texture the shader samples then repeats that many times over, so faces measured against the smaller size keep their scale and
+    /// shifts; a decal shrinks by it instead. <see cref="MaterialOptions.ToolSize"/> says why.</para>
     /// <para>Brushes get no Phong block. Garry's Mod's brush shader has no $phongexponenttexture, $phongboost or $phongfresnelranges, and
     /// its own $phong only answers a cascaded-shadow key light that stock Garry's Mod does not have.</para>
     /// <para><paramref name="tintable"/> enables the colourable-prop block; the mask must already be baked into basetexture alpha, and
@@ -119,7 +124,7 @@ public static partial class Vmt
     /// </remarks>
     public static VmtResult FakePbr(string materialName, string materialPath, string shader = "VertexLitGeneric", string branch = "gmod", string envmap = "env_cubemap",
         MaterialStats? stats = null, bool emitBumpmap = true, bool emitPhong = true, bool emitEnvmap = true, bool hasEnvmapMask = true, string surfaceprop = "",
-        bool tintable = false, string tintModeUsed = "off", OrderedDictionary<string, string>? extra = null, bool toolTexture = false, string? mappingTexture = null)
+        bool tintable = false, string tintModeUsed = "off", OrderedDictionary<string, string>? extra = null, (double Across, double Down)? mappingScale = null)
     {
         var capabilities = Capabilities(branch);
         var vertexLit = shader == "VertexLitGeneric";
@@ -130,16 +135,13 @@ public static partial class Vmt
         var roughDielectric = stats?.IsRoughDielectric ?? false;
         var smoothness = Math.Clamp(1.0 - averageRoughness, 0.0, 1.0);
         var colour = $"{materialPath}/{materialName}_color";
-        var parameters = new OrderedDictionary<string, string> { ["$basetexture"] = mappingTexture is null ? colour : $"{materialPath}/{mappingTexture}" };
-        if (toolTexture) parameters["%tooltexture"] = $"{materialPath}/{materialName}_tool";
-        if (mappingTexture is not null)
-        {
-            parameters["$detail"] = colour;
-            parameters["$detailscale"] = "1";
-            parameters["$detailblendmode"] = "1";
-            parameters["$detailblendfactor"] = "1";
-        }
+        var parameters = new OrderedDictionary<string, string> { ["$basetexture"] = colour };
+        var decal = extra?.GetValueOrDefault("$decal") == "1";
+        var transform = mappingScale is var (across, down) && !decal ? $"center 0 0 scale {Ratio(across)} {Ratio(down)} rotate 0 translate 0 0" : null;
+        if (transform is not null) parameters["$basetexturetransform"] = transform;
+        if (mappingScale is var (decalAcross, _) && decal) parameters["$decalscale"] = Ratio(1.0 / decalAcross);
         if (emitBumpmap) parameters["$bumpmap"] = $"{materialPath}/{materialName}_normal";
+        if (emitBumpmap && transform is not null) parameters["$bumptransform"] = transform;
         if (emitBumpmap && emitPhong && vertexLit)
         {
             parameters["$phong"] = "1";
@@ -162,6 +164,7 @@ public static partial class Vmt
             }
             if (emitBumpmap) parameters["$normalmapalphaenvmapmask"] = "1";
             if (hasEnvmapMask && !emitBumpmap) parameters["$envmapmask"] = $"{materialPath}/{materialName}_envmask";
+            if (hasEnvmapMask && !emitBumpmap && transform is not null) parameters["$envmapmasktransform"] = transform;
             else if (hasEnvmapMask) notes.Add(lightmapped ? "envmap mask packed into the bumpmap alpha; the shader discards $envmapmask beside a $bumpmap" : "envmap mask uses bumpmap alpha");
             if (!lightmapped && capabilities.Contains("envmap_fresnel_float")) parameters["$envmapfresnel"] = "1.0";
         }

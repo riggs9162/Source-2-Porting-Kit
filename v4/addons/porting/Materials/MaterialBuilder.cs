@@ -123,17 +123,18 @@ public sealed class MaterialOptions
     public double ColoredMetalRelief { get; set; } = MaterialDefaults.ColoredMetalRelief;
 
     /// <summary>The longest edge Hammer, vbsp and hotspots should see on a brush texture. Zero uses its real size.</summary>
-    /// <remarks><para>A brush face stores its scale and shifts in texture pixels, so a larger texture stretches everything in Hammer and in
-    /// every new compile. A compiled map stores the size it was built with, which is why old maps survive a texture upgrade until they
-    /// are recompiled. vbsp takes that size from %tooltexture, but Hammer++ takes it from $basetexture and ignores %tooltexture, so
-    /// $basetexture itself has to be the smaller size.</para>
-    /// <para>It therefore becomes a black texture of that size, and the colour goes on as a detail layer at the same UVs. Additive is the
-    /// only detail mode the brush shader offers that reads sRGB, and black plus the detail is exactly the detail, so the game draws
-    /// every pixel of the full-size texture. %tooltexture stays because thumbnails would otherwise be black. A material that reads base
-    /// alpha cannot be layered, so it keeps its own $basetexture and only corrects the compile.</para>
-    /// <para>$basetexturetransform looks like the answer and is not: it also multiplies the UVs of maps already compiled, shrinking every
-    /// texture in them.</para></remarks>
+    /// <remarks><para>A brush face stores its scale and shifts in texture pixels, and Hammer++, vbsp and the game all divide them by the size
+    /// of $basetexture, so a larger texture stretches every face built against the smaller one.</para>
+    /// <para>$basetexture therefore stays the full-size colour, and $basetexturetransform repeats it as many times as it is larger, with its
+    /// centre at the origin so the shifts scale with it. A face's texture coordinates are then exactly those of the smaller texture,
+    /// whatever its scale and shifts, in Hammer's 3D view and in the game alike. $bumptransform and $envmapmasktransform repeat the
+    /// other maps to match; a detail layer already follows the base transform. Hotspot rectangles are drawn at the smaller size, since
+    /// Hammer++ fits faces in pixels of the loaded texture before the transform repeats them.</para>
+    /// <para>A decal is sized by its texture rather than by a face, so it gets $decalscale instead of a transform.</para></remarks>
     public int ToolSize { get; set; }
+
+    /// <summary>Also writes the colour at <see cref="ToolSize"/> as <c>_tool.vtf</c>, for a blend whose shader cannot take a texture transform.</summary>
+    public bool WriteToolCopy { get; set; }
 
     /// <summary>How the normal map is stored.</summary>
     /// <remarks>DXT gives each 4x4 block two 5:6:5 colours, so a nearly flat normal moves in coarse steps, and a reflection turns twice as
@@ -187,6 +188,9 @@ public sealed class MaterialResult(string name, string materialPath, string outp
     public List<string> Written { get; } = [];
     public VmtResult? Vmt { get; set; }
     public MaterialStats? Stats { get; set; }
+
+    /// <summary>The material path of the colour copy at the Hammer size, when one was written.</summary>
+    public string? ToolTexture { get; set; }
 
     /// <summary>Outputs deliberately skipped, with the reason shown in the log.</summary>
     public List<(string Name, string Reason)> Dropped { get; } = [];
@@ -455,7 +459,7 @@ public static class MaterialBuilder
         var tintable = options.Tintable;
         var bakeDetail = false;
         var toolDimensions = ToolDimensions(source, options, maps.Width, maps.Height);
-        var mappingTexture = toolDimensions is var (mappingHeight, mappingWidth) && !options.Transparent && !options.Decal && !source.Has("selfillum") ? $"black_{mappingWidth}x{mappingHeight}" : null;
+        (double Across, double Down)? mappingScale = toolDimensions is var (mappingHeight, mappingWidth) ? (maps.Width / (double)mappingWidth, maps.Height / (double)mappingHeight) : null;
         if (options.BakeNormalDetail)
         {
             string detailNote;
@@ -539,10 +543,11 @@ public static class MaterialBuilder
         {
             Directory.CreateDirectory(outputDir);
             Encode(ApplyOutputCap(basetexture, "color", options, context), Path.Combine(outputDir, name + "_color.vtf"), result, options, context, flags: Textures.FlagSrgb);
-            if (toolDimensions is var (toolHeight, toolWidth))
+            if (toolDimensions is var (toolHeight, toolWidth) && options.WriteToolCopy)
+            {
                 Encode(Textures.ToBytes(Textures.Fit(Textures.ToFloat(basetexture), toolHeight, toolWidth)!), Path.Combine(outputDir, name + "_tool.vtf"), result, options, context, flags: Textures.FlagSrgb);
-            if (toolDimensions is var (blackHeight, blackWidth) && mappingTexture is not null && !File.Exists(Path.Combine(outputDir, mappingTexture + ".vtf")))
-                Encode(new ByteImage(blackHeight, blackWidth, 3), Path.Combine(outputDir, mappingTexture + ".vtf"), result, options, context, VtfFormat.DXT1);
+                result.ToolTexture = $"{materialPath}/{name}_tool";
+            }
             if (normal is not null) EncodeNormal(ApplyOutputCap(normal, "normal", options, context), Path.Combine(outputDir, name + "_normal.vtf"), result, options, context);
             if (phong is not null) Encode(ApplyOutputCap(phong, "phong", options, context), Path.Combine(outputDir, name + "_phong.vtf"), result, options, context);
             if (selfillum is not null)
@@ -558,7 +563,7 @@ public static class MaterialBuilder
             if (tintable && extra.GetValueOrDefault("$selfillum") == "1")
                 result.Notes.Add("$selfillum breaks the $blendtintbybasealpha combo - switch the glow mode to Emissive Blend to keep the prop colourable");
             result.Vmt = Vmt.FakePbr(name, materialPath, options.Shader, options.Branch, options.Envmap, result.Stats, emitBumpmap && (normal is not null || !compute), emitPhong, emitEnvmap,
-                envmask is not null || !compute, options.Surfaceprop, tintable, tintMode, extra, toolDimensions is not null, mappingTexture);
+                envmask is not null || !compute, options.Surfaceprop, tintable, tintMode, extra, mappingScale);
             result.Notes.AddRange(result.Vmt.Notes);
             if (source.GlassMaxOpacity is not null)
                 result.Notes.Add("Source 2 glass Fresnel opacity is approximated by its maximum opacity; Source 1 VertexLitGeneric has no matching opacity curve");

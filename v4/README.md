@@ -139,12 +139,13 @@ texture over a small one; its normal map and the second layer keep their resolut
 
 A brush face stores its scale and shifts in texture pixels, so porting at a higher
 resolution stretches everything in Hammer and in any new compile. **Hammer and compile
-size** fixes that: set it to the size your maps were built with. `$basetexture` then
-points at a black texture of that size, which is what Hammer, vbsp and hotspots
-measure, and the full-resolution colour goes on top as an additive `$detail` layer, so
-the game draws every pixel of it. `%tooltexture` keeps the thumbnail in colour.
-Materials that read base alpha, such as glass, cutouts and decals, cannot be layered
-and only keep their compile scale.
+size** fixes that: set it to the size your maps were built with. `$basetexture` stays
+the full-resolution colour, and `$basetexturetransform` repeats it as many times as it
+is larger than that size (four times for 2048 against 512), so every face keeps its
+scale and shifts in Hammer's 3D view and in the game. `$bumptransform` and
+`$envmapmasktransform` repeat the other maps to match. Draw hotspot rectangles at the
+smaller size; the Hotspot editor does this by itself when it opens such a material.
+Decals are sized by their texture, so they get a smaller `$decalscale` instead.
 
 ## Build materials from loose textures
 
