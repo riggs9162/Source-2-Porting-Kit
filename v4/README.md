@@ -106,7 +106,8 @@ have edited in the addons folder.
 
 **Texture sizes** gives named models their own maximum texture size in place of the
 project's, one `model: size` line per model, for example `citadel_static: original`.
-One size covers both the model and its static prop; `model: original, 1024` sets them
+A size is 512, 1024, 2048, 4096, `original`, or `half`, `quarter` or `eighth`, which
+shrink every texture to that fraction of its own size. One size covers both the model and its static prop; `model: original, 1024` sets them
 apart. Models that share a material need the same size, or packaging stops on the
 conflicting files.
 
@@ -143,8 +144,8 @@ size** fixes that: set it to the size your maps were built with. `$basetexture` 
 the full-resolution colour, and `$basetexturetransform` repeats it as many times as it
 is larger than that size (four times for 2048 against 512), so every face keeps its
 scale and shifts in Hammer's 3D view and in the game. `$bumptransform` and
-`$envmapmasktransform` repeat the other maps to match. Draw hotspot rectangles at the
-smaller size; the Hotspot editor does this by itself when it opens such a material.
+`$envmapmasktransform` repeat the other maps to match. Hotspot rectangles belong at
+the smaller size, because Hammer++ fits faces before the transform repeats them.
 Decals are sized by their texture, so they get a smaller `$decalscale` instead.
 
 ## Build materials from loose textures
