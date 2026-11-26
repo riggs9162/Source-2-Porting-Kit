@@ -105,6 +105,9 @@ internal sealed class HotspotEditor : UserControl
                 var preview = await Task.Run(() => TexturePreview.Load(session.Draft.Texture, token), token);
                 if (IsDisposed) { preview.Dispose(); return; }
                 canvas.SetPreview(preview);
+                if (preview.Width != session.Draft.Document.Width || preview.Height != session.Draft.Document.Height)
+                    session.Edit(session.Draft.Document with { Width = preview.Width, Height = preview.Height });
+                canvas.Fit();
             });
         };
     }
@@ -176,7 +179,7 @@ internal sealed class HotspotEditor : UserControl
         panel.Controls.Add(KitStyle.Button("Apply size", (_, _) => ResizeSheet()));
         panel.Controls.Add(Caption("Changing size keeps pixel coordinates. Use Scale regions to resize existing geometry."));
         panel.Controls.Add(KitStyle.Button("Scale regions to size", (_, _) => ResizeSheet(true)));
-        panel.Controls.Add(KitStyle.Button("Fix oversized regions", (_, _) => session.Edit(session.Draft.Document.RepairOversize())));
+        panel.Controls.Add(KitStyle.Button("Fix region scale", (_, _) => session.Edit(session.Draft.Document.RepairScale())));
         panel.Controls.Add(KitStyle.Label("Output", 11, true));
         panel.Controls.Add(format); panel.Controls.Add(writeFlags); panel.Controls.Add(link);
         target.MaximumSize = new(KitStyle.Scale(280), 0); target.AutoSize = true; panel.Controls.Add(target);

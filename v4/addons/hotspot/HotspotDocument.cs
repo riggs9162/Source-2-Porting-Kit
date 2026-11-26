@@ -78,7 +78,9 @@ public sealed record HotspotDocument(int Width, int Height, HotspotRect[] Rectan
             else seen.Add(key, i);
         }
         var factor = OversizeFactor();
-        if (factor > 1) issues.Add(new("warning", $"These regions appear to use a texture {factor} times larger. Use Sheet > Fix oversized regions to scale them to this texture."));
+        if (factor > 1) issues.Add(new("warning", $"These regions appear to use a texture {factor} times larger. Use Sheet > Fix region scale to scale them to this texture."));
+        var under = UndersizeFactor();
+        if (under > 1) issues.Add(new("warning", $"These regions appear to use a texture {under} times smaller. Use Sheet > Fix region scale to scale them to this texture."));
         return issues.ToArray();
     }
 
@@ -92,6 +94,32 @@ public sealed record HotspotDocument(int Width, int Height, HotspotRect[] Rectan
                 Rectangles.All(r => r.X % factor == 0 && r.Y % factor == 0 && r.Width % factor == 0 && r.Height % factor == 0)) return factor;
         return 1;
     }
+
+    /// <summary>The power of two the regions would have to grow by to fill this sheet, or one when there is no exact match.</summary>
+    /// <remarks>Only a sheet that ends exactly at both the right and the bottom edge of a smaller copy counts, since a sheet that
+    /// fills part of its texture on purpose is far more common than one drawn on a copy and left short on one side.</remarks>
+    public int UndersizeFactor()
+    {
+        if (Rectangles.Length == 0 || Rectangles.Any(r => r.X < 0 || r.Y < 0 || r.Width <= 0 || r.Height <= 0)) return 1;
+        var right = Rectangles.Max(r => r.Right); var bottom = Rectangles.Max(r => r.Bottom);
+        for (var factor = 2; factor <= 16; factor *= 2)
+            if (Width % factor == 0 && Height % factor == 0 && right * factor == Width && bottom * factor == Height) return factor;
+        return 1;
+    }
+
+    /// <summary>Multiplies every region by <see cref="UndersizeFactor"/>.</summary>
+    public HotspotDocument RepairUndersize()
+    {
+        var factor = UndersizeFactor();
+        return factor == 1 ? this : this with { Rectangles = Rectangles.Select(r => r with
+        {
+            X = r.X * factor, Y = r.Y * factor, Width = r.Width * factor, Height = r.Height * factor,
+            InsetX = r.InsetX * factor, InsetY = r.InsetY * factor
+        }).ToArray() };
+    }
+
+    /// <summary>Scales regions drawn on a larger or smaller copy of the texture to this sheet, when the mismatch is an exact power of two.</summary>
+    public HotspotDocument RepairScale() => OversizeFactor() > 1 ? RepairOversize() : RepairUndersize();
 
     public HotspotDocument RepairOversize()
     {

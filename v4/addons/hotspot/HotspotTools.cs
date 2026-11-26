@@ -19,7 +19,7 @@ public sealed class HotspotTool(string operation) : ITool
                 new("columns", "Columns", ParameterKind.Integer, "2", Minimum: 1, Maximum: 64), new("rows", "Rows", ParameterKind.Integer, "2", Minimum: 1, Maximum: 64)]),
         "convert" => new("Write hotspot sheet", "Materials", "Writes validated .rect or JSON. Edit the JSON rectangles to create or modify a sheet from an agent. An explicit output path is backed up before replacement.",
             [Input, Width, Height, new("format", "Output format", ParameterKind.Choice, "hammerpp", Choices: ["hammerpp", "source2", "json"]),
-                new("flags", "Write Strata flags", ParameterKind.Boolean, "true"), new("repair_scale", "Fix oversized pixel regions", ParameterKind.Boolean, "false", Description: "Only repairs an exact 2x/4x/8x/16x mismatch to the supplied texture size."),
+                new("flags", "Write Strata flags", ParameterKind.Boolean, "true"), new("repair_scale", "Fix region scale", ParameterKind.Boolean, "false", Description: "Only repairs an exact 2x/4x/8x/16x mismatch, larger or smaller, to the supplied texture size."),
                 new("output", "Output file", ParameterKind.Text, Description: "Leave empty for the job's artifact folder.")]),
         "detect" => new("Detect hotspot regions", "Materials", "Detects alpha islands or flat seams on a bounded native texture preview. Coordinates use the original dimensions; review the generated sheet before use.",
             [new("texture", "Texture or material VMT", ParameterKind.File, Required: true, Description: "VMT inputs resolve their base texture automatically. A layered brush VMT is read from its colour detail at the base texture's size."), new("minimum", "Minimum region pixels", ParameterKind.Integer, "16", Minimum: 1, Maximum: 4096),
@@ -68,9 +68,9 @@ public sealed class HotspotTool(string operation) : ITool
         else doc = HotspotFormats.Read(args.Text("input"), args.Integer("width"), args.Integer("height"));
         if (operation == "convert" && args.Boolean("repair_scale"))
         {
-            var factor = doc.OversizeFactor();
-            doc = doc.RepairOversize();
-            context.Log(factor > 1 ? $"Divided region coordinates by {factor} to match the texture." : "No exact power-of-two size mismatch found.");
+            var (over, under) = (doc.OversizeFactor(), doc.UndersizeFactor());
+            doc = doc.RepairScale();
+            context.Log(over > 1 ? $"Divided region coordinates by {over} to match the texture." : under > 1 ? $"Multiplied region coordinates by {under} to match the texture." : "No exact power-of-two size mismatch found.");
         }
         var artifacts = new List<Artifact>();
         var documentPath = Path.Combine(context.OutputDirectory, "sheet.json");
@@ -94,7 +94,7 @@ public sealed class HotspotTool(string operation) : ITool
         var report = new
         {
             doc.Width, doc.Height, rectangles = doc.Rectangles.Length, coverage = doc.Coverage(),
-            issues = doc.Validate(), losses, suggestedScaleDivisor = doc.OversizeFactor(),
+            issues = doc.Validate(), losses, suggestedScaleDivisor = doc.OversizeFactor(), suggestedScaleMultiplier = doc.UndersizeFactor(),
             fit = operation == "inspect" ? doc.Match(args.Integer("face_width"), args.Integer("face_height"), args.Boolean("include_alt")) : [],
             fitMethod = "Approximate aspect/area ranking, not Hammer's randomized algorithm. Rectangle indices are zero-based."
         };

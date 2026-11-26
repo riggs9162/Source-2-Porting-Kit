@@ -22,8 +22,10 @@ replacement for the V2/V3 hotspot workflow; it does not invoke Python or a brows
 - **Sheet** contains grid and trim layouts, automatic region detection, dimension
   scaling, output choices, and the approximate fit preview. Layout and detection
   changes are undoable. Detection finds alpha islands or flat interior seams.
-  **Fix oversized regions** repairs exact 2x/4x/8x/16x coordinate mismatches left
-  after a texture was downscaled, without silently changing imported geometry.
+  **Fix region scale** repairs exact 2x/4x/8x/16x coordinate mismatches left
+  after a texture was resized either way, without silently changing imported geometry.
+  A restored draft takes the size of its texture, so a sheet saved against a smaller
+  copy shows the mismatch instead of the old size.
 - **View / help** configures grid lines, dots, crosses, ink, opacity, and major
   intervals. The grid adapts to zoom and follows the application's appearance.
 
@@ -109,7 +111,8 @@ and its colour in `$detail`, so the editor and detection read the detail (or `%t
 while keeping the base texture's size for the rectangle coordinates.
 The input cannot be overwritten. Material linking is a separate explicit operation
 and validates the rectangle map against the resolved base texture first.
-Inspection reports a `suggestedScaleDivisor` for oversized pixel sheets; conversion
+Inspection reports a `suggestedScaleDivisor` for oversized pixel sheets and a
+`suggestedScaleMultiplier` for undersized ones; conversion
 applies that repair only with `--repair_scale true`.
 
 ```json
