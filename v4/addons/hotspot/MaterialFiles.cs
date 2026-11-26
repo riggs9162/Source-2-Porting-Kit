@@ -54,31 +54,11 @@ public static class MaterialFiles
         return Path.GetFullPath(Path.Combine(MaterialsRoot(material) ?? Path.GetDirectoryName(Path.GetFullPath(material))!, reference));
     }
 
-    /// <summary>Resolves the $basetexture, whose size, divided by any repeat its transform applies, is the one hotspot rectangles use.</summary>
+    /// <summary>Resolves the $basetexture, whose size is the one Hammer++ and vbsp map hotspot rectangles against.</summary>
     public static string? TextureFor(string material) => Find(material, Reference(material, "$basetexture"));
 
-    /// <summary>How many times $basetexturetransform repeats the base texture across and down; one each for an untransformed material.</summary>
-    /// <remarks>The Material port repeats a full-size colour this way so that faces keep the scale of the smaller texture the maps were
-    /// built with. Hammer++ fits a hotspot in pixels of the loaded texture and the transform then repeats the result, so the rectangles
-    /// belong at the smaller size.</remarks>
-    public static (double Across, double Down) Repeat(string material)
-    {
-        var tokens = (Reference(material, "$basetexturetransform") ?? "").Split([' ', '\t'],StringSplitOptions.RemoveEmptyEntries);
-        var at = Array.FindIndex(tokens, t => t.Equals("scale", StringComparison.OrdinalIgnoreCase));
-        static double? Parse(string? token) => double.TryParse(token, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var n) && double.IsFinite(n) && n > 0 ? n : null;
-        if (at < 0 || Parse(tokens.ElementAtOrDefault(at + 1)) is not { } across) return (1, 1);
-        return (across, Parse(tokens.ElementAtOrDefault(at + 2)) ?? across);
-    }
-
-    /// <summary>The sheet size hotspot rectangles use on this material: its base texture's size divided by <see cref="Repeat"/>.</summary>
-    public static (int Width, int Height) SheetSize(string material, int width, int height)
-    {
-        var (across, down) = Repeat(material);
-        return (Math.Max(1, (int)Math.Round(width / across)), Math.Max(1, (int)Math.Round(height / down)));
-    }
-
     /// <summary>Resolves the image that shows the material's colour, which is not always its $basetexture.</summary>
-    /// <remarks>A brush material layered for its compile size by older versions of the Material port has a black $basetexture and carries its colour as an additive detail
+    /// <remarks>A brush material layered for its compile size has a black $basetexture and carries its colour as an additive detail
     /// layer at the same UVs ($detailblendmode 1, $detailscale 1). Previewing the base would show a black sheet, so the detail is
     /// shown instead, and %tooltexture is the fallback when the detail cannot be found.</remarks>
     public static string? ColorTextureFor(string material)

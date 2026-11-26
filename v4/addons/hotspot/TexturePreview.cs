@@ -34,18 +34,17 @@ public sealed record TexturePreview(Bitmap Bitmap, int Width, int Height) : IDis
         catch { bitmap.Dispose(); throw; }
     }
 
-    /// <summary>Shows the material's colour at the size its hotspot rectangles use: the $basetexture size, less any repeat its transform applies.</summary>
+    /// <summary>Shows the material's colour while keeping the $basetexture size, because rectangles are pixels of the base.</summary>
     private static TexturePreview LoadMaterial(string material, CancellationToken token)
     {
         var basePath = MaterialFiles.TextureFor(material) ?? throw new InvalidDataException("Could not resolve this VMT's base texture. Check its $basetexture reference and materials folder.");
         var colourPath = MaterialFiles.ColorTextureFor(material) ?? basePath;
+        if (string.Equals(Path.GetFullPath(colourPath), Path.GetFullPath(basePath), StringComparison.OrdinalIgnoreCase)) return Load(basePath, token);
         var colour = Load(colourPath, token);
         try
         {
-            var (width, height) = (colour.Width, colour.Height);
-            if (!string.Equals(Path.GetFullPath(colourPath), Path.GetFullPath(basePath), StringComparison.OrdinalIgnoreCase))
-                using (var size = Load(basePath, token)) (width, height) = (size.Width, size.Height);
-            (width, height) = MaterialFiles.SheetSize(material, width, height);
+            int width, height;
+            using (var size = Load(basePath, token)) (width, height) = (size.Width, size.Height);
             return colour with { Width = width, Height = height };
         }
         catch { colour.Dispose(); throw; }
