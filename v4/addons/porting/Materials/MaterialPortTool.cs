@@ -60,7 +60,7 @@ public sealed class MaterialPortTool : ITool
         var toolSize = arguments.Text("tool_size") is var size && size == "off" ? 0 : int.Parse(size, System.Globalization.CultureInfo.InvariantCulture);
         var port = new PortContext(context.Host.Processes, (message, level) => context.Log(message, level == LogLevel.Info ? LogLevel.Debug : level), cancellationToken);
         var run = new Run(context, port, output, space, clamp, toolSize, Enum.Parse<NormalStorage>(arguments.Text("brush_normals"), ignoreCase: true), arguments.Text("vrf"));
-        var brushes = new JsonArray();
+        var brushes = new List<JsonNode>();
         var artifacts = new List<Artifact>();
         var failures = 0;
         var files = 0;
@@ -78,27 +78,25 @@ public sealed class MaterialPortTool : ITool
                 Fail(source, exception, context, brushes);
             }
         }
-        for (var index = 0; index < inputs.Count; index++)
+        inputs = [.. inputs.DistinctBy(Identity, StringComparer.OrdinalIgnoreCase)];
+        var outcomes = new Outcome[inputs.Count];
+        var finished = 0;
+        context.Report(0, $"Porting {inputs.Count} materials");
+        var parallel = new ParallelOptions { MaxDegreeOfParallelism = Concurrency(clamp), CancellationToken = cancellationToken };
+        await Parallel.ForEachAsync(Enumerable.Range(0, inputs.Count), parallel, async (index, token) =>
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var input = inputs[index];
-            context.Report((double)index / inputs.Count, $"Porting {input.Source}");
-            try
-            {
-                foreach (var prepared in await Prepare(input, run))
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    files += PortBrush(prepared, run, brushes, ref failures);
-                }
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-                failures++;
-                Fail(input, exception, context, brushes);
-            }
+            outcomes[index] = await PortInput(inputs[index], run);
+            var count = Interlocked.Increment(ref finished);
+            context.Report((double)count / inputs.Count, $"Ported {count} of {inputs.Count}: {inputs[index].Source}");
+        });
+        foreach (var outcome in outcomes)
+        {
+            brushes.AddRange(outcome.Records);
+            failures += outcome.Failures;
+            files += outcome.Files;
         }
         var report = Path.Combine(context.OutputDirectory, "material-report.json");
-        Json.Save(report, new JsonObject { ["brushes"] = brushes });
+        Json.Save(report, new JsonObject { ["brushes"] = new JsonArray([.. brushes]) });
         artifacts.Add(new(report, "Material report"));
         artifacts.Add(new(Path.Combine(output, "materials"), "Materials folder", "directory"));
         context.Report(1.0, "Done");
@@ -107,7 +105,39 @@ public sealed class MaterialPortTool : ITool
         return new(summary, artifacts, JsonSerializer.SerializeToElement(new { brushes = brushes.Count, failures, files }));
     }
 
-    private static void Fail(Input input, Exception exception, ToolContext context, JsonArray brushes)
+    /// <summary>How many materials port at once.</summary>
+    /// <remarks>Most of a material's time is spent waiting on the viewer or in single-threaded decoding, so several run side by side.
+    /// Full-size and 4096 textures hold far more memory per material, so those runs keep fewer going.</remarks>
+    private static int Concurrency(int clamp) => Math.Clamp(Environment.ProcessorCount / 4, 1, clamp is 0 or > 2048 ? 2 : 4);
+
+    /// <summary>Names the material an input resolves to, so one listed twice is ported once instead of twice into the same folders at the same time.</summary>
+    private static string Identity(Input input) => input.Vpk is null ? Path.GetFullPath(input.Path!) : $"{Path.GetFullPath(input.Vpk)}:{input.Resource}";
+
+    private sealed record Outcome(List<JsonNode> Records, int Failures, int Files);
+
+    /// <summary>Exports and converts one input, keeping its report records apart so they can be put back in input order.</summary>
+    private static async Task<Outcome> PortInput(Input input, Run run)
+    {
+        var records = new List<JsonNode>();
+        var failures = 0;
+        var files = 0;
+        try
+        {
+            foreach (var prepared in await Prepare(input, run))
+            {
+                run.Port.Check();
+                files += PortBrush(prepared, run, records, ref failures);
+            }
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            failures++;
+            Fail(input, exception, run.Tool, records);
+        }
+        return new(records, failures, files);
+    }
+
+    private static void Fail(Input input, Exception exception, ToolContext context, List<JsonNode> brushes)
     {
         context.Log($"{input.Source}: {exception.Message}", LogLevel.Error);
         brushes.Add(new JsonObject { ["resource"] = input.Resource ?? input.Source, ["status"] = "failed", ["reason"] = exception.Message, ["layers"] = new JsonArray() });
@@ -339,7 +369,7 @@ public sealed class MaterialPortTool : ITool
     }
 
     /// <summary>Converts every authored surface layer and records exact map identities.</summary>
-    private static int PortBrush(Prepared prepared, Run run, JsonArray brushes, ref int failures)
+    private static int PortBrush(Prepared prepared, Run run, List<JsonNode> brushes, ref int failures)
     {
         var started = DateTime.UtcNow;
         var entries = VmatParser.ParseLayers(prepared.Vmat, prepared.Root, prepared.TextureRoot);
