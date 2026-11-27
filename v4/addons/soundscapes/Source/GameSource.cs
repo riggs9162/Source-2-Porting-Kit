@@ -6,7 +6,8 @@ namespace PortingKit.Addons.Soundscapes;
 
 /// <summary>Where soundscapes, sound events and sounds are read from: a game's pack or an extracted folder.</summary>
 /// <remarks>
-/// <para>A pack is named the way Source 2 Viewer's "Copy URL" writes it, <c>vpk:&lt;pack&gt;_dir.vpk:scripts/</c>. A bare
+/// <para>A pack is named the way Source 2 Viewer's "Copy URL" writes it, <c>vpk:&lt;pack&gt;_dir.vpk:scripts/</c> or
+/// <c>vpk:steam:&lt;app id&gt;/game/&lt;mod&gt;/pak01_dir.vpk:scripts/</c> (see <see cref="VpkUrl"/>). A bare
 /// pack path means its <c>scripts/</c> folder, and the part after the pack may also name one script. A folder is either
 /// a content root holding <c>scripts/</c> or the scripts folder itself.</para>
 /// <para>Soundscape scripts are plain text even inside a pack, so listing them needs no other program. Sound events are
@@ -45,10 +46,9 @@ public sealed class GameSource
         var isUrl = value.StartsWith("vpk:", StringComparison.OrdinalIgnoreCase);
         if (isUrl || value.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase))
         {
-            var body = isUrl ? value[4..] : value;
-            var at = body.IndexOf(".vpk:", StringComparison.OrdinalIgnoreCase);
-            var archive = at < 0 ? body : body[..(at + 4)];
-            var inner = at < 0 ? "" : body[(at + 5)..].Trim().Replace('\\', '/').TrimStart('/');
+            var url = isUrl ? VpkUrl.Parse(value) : null;
+            var archive = url?.Archive ?? (isUrl ? value[4..] : value);
+            var inner = url?.Resource ?? "";
             if (!archive.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException($"Expected vpk:<pack>_dir.vpk:scripts/, got: {text}");
             var opened = VpkArchive.Open(archive);
             string? script = inner.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) ? inner : null;

@@ -170,12 +170,10 @@ public sealed class MaterialPortTool : ITool
     private static Input Classify(string line)
     {
         var text = line.Trim().Trim('"');
-        if (!text.StartsWith("vpk:", StringComparison.OrdinalIgnoreCase)) return new(text, null, null, text);
-        var body = text[4..];
-        var at = body.IndexOf(".vpk:", StringComparison.OrdinalIgnoreCase);
-        var resource = at < 0 ? "" : body[(at + 5)..].Trim().Replace('\\', '/').TrimStart('/');
-        if (resource.Length == 0) throw new InvalidDataException($"Expected vpk:<vpk path>:<resource>.vmat_c or vpk:<vpk path>:<folder>/, got: {line}");
-        return new(text, body[..(at + 4)], resource, null);
+        if (!VpkUrl.IsUrl(text)) return new(text, null, null, text);
+        if (VpkUrl.Parse(text) is not { Resource.Length: > 0 } url)
+            throw new InvalidDataException($"Expected vpk:<vpk path>:<resource>.vmat_c or vpk:<vpk path>:<folder>/, got: {line}");
+        return new(text, url.Archive, url.Resource, null);
     }
 
     private static string Locate(string? explicitPath, string? setting)

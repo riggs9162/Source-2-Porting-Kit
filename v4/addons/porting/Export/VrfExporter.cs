@@ -80,22 +80,14 @@ public static partial class VrfExporter
         return folders.SelectMany(folder => names.Select(name => Path.Combine(folder, name))).FirstOrDefault(File.Exists);
     }
 
-    /// <summary>Reads the viewer's right-click "Copy URL": <c>vpk:&lt;archive&gt;:&lt;resource&gt;</c>.</summary>
-    /// <remarks>The archive path contains a drive colon of its own, so the split is anchored on the <c>.vpk:</c>
-    /// boundary rather than the first colon. Returns null when the text is not a well-formed URL.</remarks>
-    public static (string Archive, string Resource)? ParseCopyUrl(string text)
-    {
-        var value = text.Trim().Trim('"').Trim();
-        if (!IsUrl(value)) return null;
-        var body = value[4..];
-        var at = body.IndexOf(".vpk:", StringComparison.OrdinalIgnoreCase);
-        if (at < 0) return null;
-        var archive = body[..(at + 4)];
-        var resource = body[(at + 5)..].Trim().Replace('\\', '/').TrimStart('/');
-        return archive.Length == 0 || resource.Length == 0 ? null : (archive, resource);
-    }
+    /// <summary>Reads the viewer's right-click "Copy URL": <c>vpk:&lt;archive&gt;:&lt;resource&gt;</c>, where the archive is
+    /// a full path or <c>steam:&lt;app id&gt;/&lt;path&gt;</c>.</summary>
+    /// <remarks>Returns null when the text is not a well-formed URL. See <see cref="VpkUrl"/>.</remarks>
+    /// <exception cref="InvalidDataException">The URL names a Steam app that is not installed.</exception>
+    public static (string Archive, string Resource)? ParseCopyUrl(string text) =>
+        VpkUrl.Parse(text) is { Resource.Length: > 0 } url ? url : null;
 
-    private static bool IsUrl(string value) => value.StartsWith("vpk:", StringComparison.OrdinalIgnoreCase);
+    private static bool IsUrl(string value) => VpkUrl.IsUrl(value);
 
     /// <summary>The key that groups entries naming one archive; Windows paths ignore case and separator style.</summary>
     private static string VpkKey(string path)
@@ -143,7 +135,14 @@ public static partial class VrfExporter
         {
             var line = raw.Trim();
             if (line.Length == 0 || line.StartsWith('#')) continue;
-            if (ParseCopyUrl(line) is { } url)
+            (string Archive, string Resource)? parsed;
+            try { parsed = ParseCopyUrl(line); }
+            catch (InvalidDataException exception)
+            {
+                problems.Add(exception.Message);
+                continue;
+            }
+            if (parsed is { } url)
             {
                 AddFilter(Archive(url.Archive), url.Resource);
                 continue;
