@@ -23,6 +23,19 @@ public sealed class VmatEntry
     public List<string> Warnings { get; } = [];
     public bool Translucent { get; set; }
     public bool Alphatest { get; init; }
+
+    /// <summary>g_flAlphaTestReference, the cutout threshold; Source 2 defaults it to 0.5 when the key is absent.</summary>
+    public double? AlphatestReference { get; init; }
+
+    /// <summary>F_RENDER_BACKFACES: the surface draws from both sides, as every leaf card does.</summary>
+    public bool TwoSided { get; init; }
+
+    /// <summary>Light wraps past the terminator, from diffuse wrap or back-face transmission, which Source 1 approximates with $halflambert.</summary>
+    public bool WrapLighting { get; init; }
+
+    /// <summary>The material's wind animation, or null when it is still.</summary>
+    public FoliageSway? Sway { get; init; }
+
     public double? RoughnessConstant { get; set; }
     public double? MetallicConstant { get; set; }
     public bool Selfillum { get; set; }
@@ -156,7 +169,7 @@ public static partial class VmatParser
     [GeneratedRegex("\"shader\"\\s+\"(?<value>[^\"]+)\"", RegexOptions.IgnoreCase)]
     private static partial Regex ShaderPattern();
 
-    [GeneratedRegex("\"(?<key>F_[A-Z_]+)\"\\s+\"(?<value>[01])\"")]
+    [GeneratedRegex("\"(?<key>F_[A-Z_]+)\"\\s+\"(?<value>[0-9]+)\"")]
     private static partial Regex FlagPattern();
 
     [GeneratedRegex("\"(?<key>g_fl[A-Za-z0-9_]+)\"\\s+\"(?<value>-?[0-9.]+)\"")]
@@ -374,6 +387,10 @@ public static partial class VmatParser
             Shader = shader,
             Translucent = translucent,
             Alphatest = flags.GetValueOrDefault("F_ALPHA_TEST") == "1",
+            AlphatestReference = Scalar("g_flAlphaTestReference"),
+            TwoSided = flags.GetValueOrDefault("F_RENDER_BACKFACES") == "1",
+            WrapLighting = WrapsLight(shader, flags, Scalar("g_flDiffuseWrap")),
+            Sway = int.TryParse(flags.GetValueOrDefault("F_FOLIAGE_ANIMATION"), CultureInfo.InvariantCulture, out var foliageMode) ? FoliageSway.From(foliageMode, Scalar) : null,
             RoughnessConstant = Scalar("g_flRoughness"),
             MetallicConstant = Scalar("g_flMetalness"),
             SelfillumTint = Vec3("g_vSelfIllumTint"),
@@ -446,6 +463,15 @@ public static partial class VmatParser
         }
         DeriveIntent(entry, flags);
         return entry;
+    }
+
+    /// <summary>Whether light should wrap round the surface: diffuse wrap, back-face transmission, or a translucent xen plant.</summary>
+    /// <remarks>Alyx ships one dandelion material with the flag misspelt F_DIFFSUE_WRAP, and the shader honours it, so both spellings count.
+    /// vr_xen_foliage has no flag; its wrap and transmission are always on and only their amounts are authored.</remarks>
+    private static bool WrapsLight(string shader, Dictionary<string, string> flags, double? diffuseWrap)
+    {
+        if (new[] { "F_DIFFUSE_WRAP", "F_DIFFSUE_WRAP", "F_TRANSMISSIVE_BACKFACE_NDOTL" }.Any(key => flags.GetValueOrDefault(key) == "1")) return true;
+        return shader == "vr_xen_foliage.vfx" && diffuseWrap is > 0.0;
     }
 
     /// <summary>Fills in the transparency, glow and tint decisions the flags imply.</summary>

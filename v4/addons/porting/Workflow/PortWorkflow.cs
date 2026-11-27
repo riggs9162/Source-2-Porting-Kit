@@ -69,7 +69,7 @@ public static class PortWorkflow
     private static string Identity(WorkflowOptions options)
     {
         return string.Join('|', options.Sources, Location(options.Project), options.Namespace, options.ModelType, Location(options.MaterialSource),
-            Location(options.VrfExecutable), Location(options.Compiler), Location(options.Game), options.IncludeSourceAnimations, options.EmitNormal, options.Resolution,
+            Location(options.VrfExecutable), Location(options.Compiler), Location(options.Game), options.IncludeSourceAnimations, options.EmitNormal, options.FoliageSway, options.Resolution,
             options.StaticVariant, options.StaticResolution, options.CreatePlayermodels, options.Install, Location(options.GmodAddons), options.LoopAnimations, options.ExtraSkins, options.TextureSizes);
     }
 
@@ -189,6 +189,7 @@ public static class PortWorkflow
         Drop("compiler game folder", item => Location(item.Game), Built);
         Drop("texture size", item => item.Resolution, kind => kind == "materials");
         Drop("normal map", item => item.EmitNormal, kind => kind == "materials");
+        Drop("foliage sway", item => item.FoliageSway, kind => kind is "materials" or "static_materials");
         Drop("static texture size", item => item.StaticResolution, kind => kind == "static_materials");
         Drop("loop animations", item => item.LoopAnimations, kind => kind == "native");
         Drop("extra skins", item => item.ExtraSkins, kind => kind is "native" or "static");

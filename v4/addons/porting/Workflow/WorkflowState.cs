@@ -20,6 +20,9 @@ public sealed record WorkflowOptions
     public bool IncludeSourceAnimations { get; init; } = true;
     public bool EmitNormal { get; init; } = true;
 
+    /// <summary>Ports Source 2 foliage wind as $treesway. A swaying material bakes its normal detail instead of shipping a $bumpmap, which tree sway cannot move.</summary>
+    public bool FoliageSway { get; init; } = true;
+
     /// <summary>Caps regular model textures; zero keeps native size.</summary>
     public int Resolution { get; init; }
 

@@ -431,7 +431,8 @@ public sealed class MaterialPortTool : ITool
     private static MaterialOptions BrushOptions(VmatEntry entry, string surfaceprop, Run run) => new()
     {
         ClampSize = run.Clamp, ToolSize = run.ToolSize, NormalStorage = run.NormalStorage, Branch = "gmod", Shader = "LightmappedGeneric", Surfaceprop = surfaceprop, Decal = entry.Decal, EmitNormal = entry.Has("normal"),
-        Translucent = entry.Translucent, Alphatest = entry.Alphatest, Tintable = false, NormalGreen = "flip", GlowMode = "selfillum", PhongTintMode = "off"
+        Translucent = entry.Translucent, Alphatest = entry.Alphatest, AlphatestReference = entry.AlphatestReference ?? 0.5, TwoSided = entry.TwoSided,
+        Tintable = false, NormalGreen = "flip", GlowMode = "selfillum", PhongTintMode = "off"
     };
 
     /// <summary>Builds the material that blends two already built layers, repeating the second one first when it tiles faster.</summary>

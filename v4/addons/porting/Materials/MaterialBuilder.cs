@@ -163,6 +163,19 @@ public sealed class MaterialOptions
 
     public bool Translucent { get; set; }
     public bool Alphatest { get; set; }
+
+    /// <summary>The authored cutout threshold written as $alphatestreference, and kept by the colour map's mips.</summary>
+    public double AlphatestReference { get; set; } = 0.5;
+
+    /// <summary>Draws both sides of every face, $nocull 1.</summary>
+    public bool TwoSided { get; set; }
+
+    /// <summary>Wraps diffuse light round the surface, $halflambert 1.</summary>
+    public bool HalfLambert { get; set; }
+
+    /// <summary>Wind animation written as $treesway. A material that sways ships no $bumpmap, because tree sway does not move bumped lighting.</summary>
+    public FoliageSway? Sway { get; set; }
+
     public bool Tintable { get; set; }
     public bool Decal { get; set; }
     public string GlowMode { get; set; } = "emissiveblend";
@@ -591,13 +604,13 @@ public static class MaterialBuilder
         else if (options.Alphatest)
         {
             extra["$alphatest"] = "1";
-            extra["$alphatestreference"] = "0.5";
+            extra["$alphatestreference"] = Fmt.G(Math.Round(Math.Clamp(options.AlphatestReference, 0.0, 1.0), 4));
         }
-        if (options.Transparent)
-        {
-            extra["$nocull"] = "0";
-            extra["$normalmapalphaenvmapmask"] = "0";
-        }
+        if (options.Transparent || options.TwoSided) extra["$nocull"] = options.TwoSided ? "1" : "0";
+        if (options.Transparent) extra["$normalmapalphaenvmapmask"] = "0";
+        if (options.HalfLambert && options.Shader == "VertexLitGeneric") extra["$halflambert"] = "1";
+        if (options.Sway is not null && options.Shader == "VertexLitGeneric")
+            foreach (var (key, value) in options.Sway.Parameters()) extra[key] = value;
         if (hasSelfillum)
         {
             var brightness = (source.SelfillumBrightness ?? 1.0) * (source.SelfillumOverallScale ?? 1.0);
