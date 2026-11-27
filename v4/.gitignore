@@ -3,3 +3,4 @@
 .state/
 tests/
 *.user
+exceptions.txt
