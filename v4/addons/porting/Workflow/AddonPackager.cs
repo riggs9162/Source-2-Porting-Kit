@@ -256,7 +256,8 @@ public static class AddonPackager
     /// <remarks>The folder is never copied or moved aside, so a large addon on a slow or failing drive costs only the
     /// files that changed. Ownership is recorded in the project as <c>addon-install.json</c> rather than in the addon,
     /// which keeps the addon free of kit files. An existing file is replaced only when the last install from this
-    /// project wrote exactly that content; anything else stops the install before a byte is written. The packaged
+    /// project wrote exactly that content, or when <see cref="WorkflowOptions.ReplaceExisting"/> allows it; anything
+    /// else stops the install before a byte is written. The packaged
     /// <c>addon.json</c> is never installed, so the folder keeps its own. Each file lands through a temporary
     /// sibling and is verified, and files this project installed before but no longer ships are withdrawn.</remarks>
     private static IReadOnlyList<string> InstallInto(WorkflowOptions options, PortContext context)
@@ -287,7 +288,11 @@ public static class AddonPackager
                 if (IsLink(target)) throw new InvalidDataException($"Installation would replace an existing directory or linked file: {target}");
                 var actual = Digest.File(target);
                 current = actual == digest;
-                if (!current && previous.Get(relative).Str() != actual) throw new InvalidDataException($"Installation would overwrite a file this project did not install, or one edited since: {target}");
+                if (!current && previous.Get(relative).Str() != actual)
+                {
+                    if (!options.ReplaceExisting) throw new InvalidDataException($"Installation would overwrite a file this project did not install, or one edited since: {target}. Turn on replacing existing files to take it over.");
+                    context.Warn($"Replacing a file this project did not install: {target}");
+                }
             }
             inputs.Add((relative, source, target, digest, current));
             files[relative] = digest;

@@ -33,6 +33,7 @@ public sealed class ModelPortTool : ITool
             new("gmod_addons", "Garry's Mod addons folder", ParameterKind.Directory, Description: "Installing puts the port in a new s2kit_<namespace> addon here."),
             new("addon_folder", "Install into addon folder", ParameterKind.Directory, Description: "Optional. Writes the port straight into this existing addon as it is, for example S:\\Garry's Mod Addons\\Half-Life Alyx Mounts, in place of a new s2kit_ addon. Setting it installs without the switch above. Only changed files are written, files the port does not own are never replaced, and the folder's own addon.json is left alone."),
             new("parallel", "Models at once", ParameterKind.Integer, "3", Minimum: 1, Maximum: 16, Description: "How many models convert and compile side by side. Reading the game's packs always happens one at a time, so a slow game drive is never hit by several reads at once. Lower it if the computer struggles."),
+            new("replace_existing", "Replace existing files in the addon folder", ParameterKind.Boolean, "false", Description: "Lets an install into the addon folder replace files this project did not put there, such as an earlier port of the same models. Each replaced file is listed in the log."),
             new("plan_only", "Only plan", ParameterKind.Boolean, "false", Description: "Writes the stage plan and report without converting anything.")
         ]);
 
@@ -81,6 +82,7 @@ public sealed class ModelPortTool : ITool
             Resolution = Resolution(arguments.Text("resolution")), StaticVariant = arguments.Boolean("static_variant"), StaticResolution = Resolution(arguments.Text("static_resolution")),
             CreatePlayermodels = arguments.Boolean("create_playermodels"), AnimationCache = Path.Combine(context.Host.StateDirectory, "addons", "porting", "player_animations"),
             Install = arguments.Boolean("install") || arguments.Text("addon_folder").Length > 0, GmodAddons = arguments.Text("gmod_addons"), AddonFolder = arguments.Text("addon_folder"),
+            ReplaceExisting = arguments.Boolean("replace_existing"),
             LoopAnimations = arguments.Text("loop_animations"), ExtraSkins = arguments.Text("extra_skins"),
             TextureSizes = arguments.Text("texture_sizes")
         };

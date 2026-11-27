@@ -52,6 +52,9 @@ public sealed record WorkflowOptions
 
     /// <summary>An existing addon folder to install into as it is, in place of a new <c>s2kit_</c> addon under <see cref="GmodAddons"/>.</summary>
     public string AddonFolder { get; init; } = "";
+
+    /// <summary>Lets an install into <see cref="AddonFolder"/> replace files this project did not install, such as an earlier port's.</summary>
+    public bool ReplaceExisting { get; init; }
 }
 
 /// <summary>A selected model with an extraction and output identity independent of queue order.</summary>

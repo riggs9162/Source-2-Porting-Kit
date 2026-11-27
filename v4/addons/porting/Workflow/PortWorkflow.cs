@@ -206,6 +206,7 @@ public static class PortWorkflow
         Drop("texture sizes", item => item.TextureSizes, kind => kind is "materials" or "static_materials");
         Drop("addons folder", item => Location(item.GmodAddons), kind => kind == "install");
         Drop("addon folder", item => Location(item.AddonFolder), kind => kind == "install");
+        Drop("replace existing files", item => item.ReplaceExisting, kind => kind == "install");
         var previous = saved.Assets.ToDictionary(asset => asset.Key);
         foreach (var asset in assets.Where(asset => previous.TryGetValue(asset.Key, out var old) && old != asset))
             foreach (var key in saved.Tasks.Keys.Where(key => key.EndsWith(":" + asset.Key, StringComparison.Ordinal)).ToList())
