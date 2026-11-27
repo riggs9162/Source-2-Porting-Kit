@@ -244,8 +244,11 @@ public static class PortWorkflow
 
     /// <summary>Runs or plans a project, returning its final state with status success, incomplete or interrupted.</summary>
     /// <remarks>Each stage is reused only when its outputs still match their recorded hashes and its code and
-    /// prerequisites are unchanged, so a resume after a failure or cancellation repeats only what it must.</remarks>
-    public static async Task<WorkflowState> RunAsync(WorkflowOptions options, IWorkflowStages stages, bool planOnly, PortContext context, Action<int, int>? progress = null)
+    /// prerequisites are unchanged, so a resume after a failure or cancellation repeats only what it must.
+    /// Up to <paramref name="concurrency"/> stages of different models run at once, each as soon as its prerequisites
+    /// finish. Extractions read the game's packs, which often sit on a slow drive, so only one runs at a time; packaging
+    /// waits for every model, and installing for packaging.</remarks>
+    public static async Task<WorkflowState> RunAsync(WorkflowOptions options, IWorkflowStages stages, bool planOnly, PortContext context, Action<int, int>? progress = null, int concurrency = 1)
     {
         options = WithProjectSources(options);
         var assets = stages.Discover(options);
@@ -280,14 +283,10 @@ public static class PortWorkflow
                 return state;
             }
             state.Status = "running";
+            var run = new StageRun(state, options, assets, stages, context, checkpoint);
             try
             {
-                for (var index = 0; index < queue.Count; index++)
-                {
-                    context.Check();
-                    await RunStage(state, queue[index], options, assets, stages, context, checkpoint, project);
-                    progress?.Invoke(index + 1, queue.Count);
-                }
+                await Schedule(queue, run, Math.Max(1, concurrency), progress);
                 state.Status = state.Tasks.Values.All(record => record.Status is "success" or "skipped") ? "success" : "incomplete";
             }
             catch (OperationCanceledException) when (context.Token.IsCancellationRequested)
@@ -295,15 +294,93 @@ public static class PortWorkflow
                 state.Status = "interrupted";
             }
             state.UpdatedAt = DateTimeOffset.UtcNow;
-            state.Save(checkpoint);
-            state.WriteReport(project);
+            lock (state)
+            {
+                state.Save(checkpoint);
+                state.WriteReport(project);
+            }
             return state;
         }
     }
 
-    private static async Task RunStage(WorkflowState state, (string Key, string Kind, PortAsset? Asset, string[] Dependencies) stage,
-        WorkflowOptions options, IReadOnlyList<PortAsset> assets, IWorkflowStages stages, PortContext context, string checkpoint, string project)
+    /// <summary>What every stage of one run shares, with the checkpoint written at most every few seconds.</summary>
+    /// <remarks>The checkpoint holds every stage's messages, so on a large project it runs to megabytes. Writing it
+    /// around each of hundreds of stages cost more than many of the stages did; a crash now loses at most a few
+    /// seconds of progress, which the resume check repeats.</remarks>
+    private sealed class StageRun(WorkflowState state, WorkflowOptions options, IReadOnlyList<PortAsset> assets, IWorkflowStages stages, PortContext context, string checkpoint)
     {
+        private static readonly TimeSpan SaveInterval = TimeSpan.FromSeconds(10);
+        private DateTime saved = DateTime.MinValue;
+
+        public WorkflowState State => state;
+        public WorkflowOptions Options => options;
+        public IReadOnlyList<PortAsset> Assets => assets;
+        public IWorkflowStages Stages => stages;
+        public PortContext Context => context;
+
+        public void Checkpoint(bool force = false)
+        {
+            lock (state)
+            {
+                if (!force && DateTime.UtcNow - saved < SaveInterval) return;
+                state.UpdatedAt = DateTimeOffset.UtcNow;
+                state.Save(checkpoint);
+                saved = DateTime.UtcNow;
+            }
+        }
+    }
+
+    /// <summary>Whether a stage may start once the stages in <paramref name="done"/> have finished.</summary>
+    private static bool Ready((string Key, string Kind, PortAsset? Asset, string[] Dependencies) stage, HashSet<string> done,
+        IReadOnlyList<(string Key, string Kind, PortAsset? Asset, string[] Dependencies)> queue) =>
+        stage.Kind == "package" ? queue.All(other => other.Kind is "package" or "install" || done.Contains(other.Key)) : stage.Dependencies.All(done.Contains);
+
+    /// <summary>Runs the queue with at most <paramref name="concurrency"/> stages in flight and one extraction at a time.</summary>
+    /// <remarks>A cancellation stops new stages from starting, lets the running ones finish or stop, then surfaces.</remarks>
+    private static async Task Schedule(List<(string Key, string Kind, PortAsset? Asset, string[] Dependencies)> queue, StageRun run, int concurrency, Action<int, int>? progress)
+    {
+        var waiting = new List<(string Key, string Kind, PortAsset? Asset, string[] Dependencies)>(queue);
+        var active = new Dictionary<Task, (string Key, string Kind, PortAsset? Asset, string[] Dependencies)>();
+        var done = new HashSet<string>(StringComparer.Ordinal);
+        Exception? failure = null;
+        while (waiting.Count > 0 || active.Count > 0)
+        {
+            while (failure is null && !run.Context.Token.IsCancellationRequested && active.Count < concurrency)
+            {
+                var extracting = active.Values.Any(stage => stage.Kind == "extract");
+                var index = extracting ? -1 : waiting.FindIndex(stage => stage.Kind == "extract" && Ready(stage, done, queue));
+                if (index < 0) index = waiting.FindIndex(stage => stage.Kind != "extract" && Ready(stage, done, queue));
+                if (index < 0) break;
+                var next = waiting[index];
+                waiting.RemoveAt(index);
+                active[Task.Run(() => RunStage(next, run))] = next;
+            }
+            if (active.Count == 0)
+            {
+                run.Context.Check();
+                if (failure is not null || waiting.Count == 0) break;
+                throw new InvalidDataException("The workflow queue has stages whose prerequisites can never finish.");
+            }
+            var finished = await Task.WhenAny(active.Keys);
+            done.Add(active[finished].Key);
+            active.Remove(finished);
+            try
+            {
+                await finished;
+            }
+            catch (Exception exception)
+            {
+                failure ??= exception;
+            }
+            progress?.Invoke(done.Count, queue.Count);
+        }
+        if (failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
+        run.Context.Check();
+    }
+
+    private static async Task RunStage((string Key, string Kind, PortAsset? Asset, string[] Dependencies) stage, StageRun run)
+    {
+        var (state, options, assets, stages, context) = (run.State, run.Options, run.Assets, run.Stages, run.Context);
         var (key, kind, asset, dependencies) = stage;
         var record = state.Tasks[key];
         var code = StageSignature(kind);
@@ -346,12 +423,15 @@ public static class PortWorkflow
             record.Error = "A prerequisite failed";
             return;
         }
-        state.Save(checkpoint);
+        run.Checkpoint();
         var label = asset?.Relative ?? key;
         var scoped = context.For(label).Tee((message, level) =>
         {
-            record.Messages.Add([level.ToString(), message]);
-            if (record.Messages.Count > 1000) record.Messages.RemoveAt(0);
+            lock (state)
+            {
+                record.Messages.Add([level.ToString(), message]);
+                if (record.Messages.Count > 1000) record.Messages.RemoveAt(0);
+            }
         });
         try
         {
@@ -389,8 +469,6 @@ public static class PortWorkflow
             record.Error = exception.Message;
             scoped.Log(exception.Message, LogLevel.Error);
         }
-        state.UpdatedAt = DateTimeOffset.UtcNow;
-        state.Save(checkpoint);
-        state.WriteReport(project);
+        run.Checkpoint(kind is "package" or "install");
     }
 }

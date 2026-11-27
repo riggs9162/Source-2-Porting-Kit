@@ -131,7 +131,7 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
             VpkFilepaths = asset.Resource.Length > 0 ? [asset.Resource] : [], Threads = 1, IncludeAnimations = animations, ComposeAdditive = animations,
             NativeLodValidator = RagdollAppearance.ValidateNativeLodMesh
         };
-        var code = await VrfExporter.RunExportAsync(VrfExporter.ResolveExecutable(options.VrfExecutable, settings), asset.Source, destination, export, context);
+        var code = await PackReads.RunAsync(() => VrfExporter.RunExportAsync(VrfExporter.ResolveExecutable(options.VrfExecutable, settings), asset.Source, destination, export, context), context.Token);
         context.Check();
         if (code != 0) throw new InvalidDataException($"Source 2 Viewer exited with {code}");
     }

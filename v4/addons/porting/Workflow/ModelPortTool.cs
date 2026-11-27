@@ -32,6 +32,7 @@ public sealed class ModelPortTool : ITool
             new("install", "Install into Garry's Mod", ParameterKind.Boolean, "false"),
             new("gmod_addons", "Garry's Mod addons folder", ParameterKind.Directory, Description: "Installing puts the port in a new s2kit_<namespace> addon here."),
             new("addon_folder", "Install into addon folder", ParameterKind.Directory, Description: "Optional. Writes the port straight into this existing addon as it is, for example S:\\Garry's Mod Addons\\Half-Life Alyx Mounts, in place of a new s2kit_ addon. Setting it installs without the switch above. Only changed files are written, files the port does not own are never replaced, and the folder's own addon.json is left alone."),
+            new("parallel", "Models at once", ParameterKind.Integer, "3", Minimum: 1, Maximum: 16, Description: "How many models convert and compile side by side. Reading the game's packs always happens one at a time, so a slow game drive is never hit by several reads at once. Lower it if the computer struggles."),
             new("plan_only", "Only plan", ParameterKind.Boolean, "false", Description: "Writes the stage plan and report without converting anything.")
         ]);
 
@@ -85,7 +86,7 @@ public sealed class ModelPortTool : ITool
         };
         var port = new PortContext(context.Host.Processes, (message, level) => context.Log(message, level), cancellationToken);
         var state = await PortWorkflow.RunAsync(options, new NativeStages(context.Host.Settings), arguments.Boolean("plan_only"), port,
-            (done, total) => context.Report((double)done / total, $"Finished {done} of {total} stages"));
+            (done, total) => context.Report((double)done / total, $"Finished {done} of {total} stages"), int.TryParse(arguments.Text("parallel"), out var parallel) ? Math.Clamp(parallel, 1, 16) : 3);
         var project = WorkflowPaths.Project(options);
         var complete = state.Tasks.Values.Count(record => record.Status is "success" or "skipped");
         var summary = $"{char.ToUpperInvariant(state.Status[0])}{state.Status[1..]}: {complete}/{state.Tasks.Count} stages complete";

@@ -420,14 +420,15 @@ public static partial class SemanticMaterials
         var canonical = new StringBuilder();
         Canonical(identity, canonical);
         var destination = Path.Combine(cacheRoot, Digest.Text(canonical.ToString()));
-        var cached = VerifiedCache(destination, identity, selected);
-        if (cached is null)
+        var cached = await PackReads.ExclusiveAsync(destination, async () =>
         {
+            var found = VerifiedCache(destination, identity, selected);
+            if (found is not null) return found;
             var temporary = Path.Combine(cacheRoot, ".export-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(temporary);
             try
             {
-                var result = await context.Processes.RunAsync(new ProcessRequest(vrfExecutable, Command(source, selected, temporary), temporary), line => context.Log(line.Text), context.Token);
+                var result = await PackReads.RunAsync(() => context.Processes.RunAsync(new ProcessRequest(vrfExecutable, Command(source, selected, temporary), temporary), line => context.Log(line.Text), context.Token), context.Token);
                 context.Check();
                 if (result.ExitCode != 0) throw new InvalidDataException($"Isolated material export failed ({result.ExitCode}): {selected}");
                 var proof = WriteDefaults(temporary, defaults);
@@ -444,8 +445,8 @@ public static partial class SemanticMaterials
             {
                 Discard(temporary, cacheRoot);
             }
-            cached = VerifiedCache(destination, identity, selected);
-        }
+            return VerifiedCache(destination, identity, selected);
+        }, context.Token);
         if (cached is not var (entry, cachedFiles)) throw new InvalidDataException($"Isolated material cache did not verify after export: {selected}");
         context.Check();
         var provenance = MaterialProvenance(entry, selected);

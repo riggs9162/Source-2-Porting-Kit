@@ -171,21 +171,26 @@ public static partial class Studiomdl
         return compiled;
     }
 
+    private static readonly object GameInfoWrites = new();
+
     /// <summary>Writes a project-local game so a compile lands in the workflow, not the configured game folder.</summary>
     /// <param name="project">The workflow project folder.</param>
     /// <param name="game">The configured compiler game, mounted read-only for shared resources.</param>
-    /// <param name="materialPayload">An addon payload to mount, so the compiler sees the ported materials.</param>
+    /// <param name="materialPayload">An addon payload to mount, so the compiler sees the ported materials. Each payload
+    /// gets a game of its own, so models compiling side by side never rewrite each other's search paths.</param>
     public static string CompilerGame(string project, string game, string? materialPayload = null)
     {
         var original = ResolveGameArgument(game) ?? throw new InvalidDataException("Set the compiler game folder containing gameinfo.txt.");
-        var target = Path.Combine(Path.GetFullPath(project), "compiler-game");
+        var shared = Path.Combine(Path.GetFullPath(project), "compiler-game");
+        var target = materialPayload is null ? shared : Path.Combine(shared, "models-" + Digest.Text(Path.GetFullPath(materialPayload).ToLowerInvariant())[..16]);
         Directory.CreateDirectory(target);
         var mount = original.Replace('\\', '/');
         var materials = materialPayload is null ? "" : $"            Game \"{materialPayload.Replace('\\', '/')}\"\n";
         var text = "\"GameInfo\"\n{\n    game \"Source 2 Porting Kit\"\n    FileSystem\n    {\n        SteamAppId 730\n        ToolsAppId 211\n        SearchPaths\n        {\n            Game \"|gameinfo_path|.\"\n" +
             $"{materials}            Game \"{mount}\"\n        }}\n    }}\n}}\n";
         var path = Path.Combine(target, "gameinfo.txt");
-        if (!File.Exists(path) || File.ReadAllText(path) != text) Fmt.WriteText(path, text);
+        lock (GameInfoWrites)
+            if (!File.Exists(path) || File.ReadAllText(path) != text) Fmt.WriteText(path, text);
         return target;
     }
 }
