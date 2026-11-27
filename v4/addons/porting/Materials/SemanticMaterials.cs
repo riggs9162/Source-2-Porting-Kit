@@ -108,6 +108,8 @@ public static partial class SemanticMaterials
     }
 
     /// <summary>Selects documented channels only after verifying builtin neutral or monochrome waveform pixels.</summary>
+    /// <remarks>The flat default normal is exported with alpha 128 by some Source 2 Viewer releases and as plain RGB, read as alpha 255, by
+    /// others; both are the same neutral normal.</remarks>
     private static JsonObject WriteDefaults(string directory, JsonObject defaults)
     {
         var proof = new JsonObject();
@@ -140,7 +142,7 @@ public static partial class SemanticMaterials
             ByteImage selected;
             var size = SourceImage.ProbeFile(path);
             if (role == "normal" && basename == "default_normal.tga" && shader is "vr_complex.vfx" or "vr_simple.vfx" && uniformRgb
-                && Math.Abs(pixels[0] - 127) <= 1 && Math.Abs(pixels[1] - 127) <= 1 && pixels[2] == 255 && alpha128)
+                && Math.Abs(pixels[0] - 127) <= 1 && Math.Abs(pixels[1] - 127) <= 1 && pixels[2] == 255 && (alpha128 || alpha255))
             {
                 channels = "RGB";
                 selected = new ByteImage(size.Height, size.Width, 3, ExtractChannels(pixels, pixelCount, 3));
