@@ -322,7 +322,8 @@ public static class Textures
     }
 
     /// <summary>Writes three or four-channel 8-bit pixels as a VTF 7.4.</summary>
-    public static string EncodeVtf(ByteImage pixels, string outputPath, VtfFormat format = VtfFormat.DXT5, uint flags = 0, bool invertGreen = false, bool mipmaps = true)
+    /// <param name="coverageReference">An alpha-test threshold whose coverage every mip keeps, or null for plain filtered mips.</param>
+    public static string EncodeVtf(ByteImage pixels, string outputPath, VtfFormat format = VtfFormat.DXT5, uint flags = 0, bool invertGreen = false, bool mipmaps = true, double? coverageReference = null)
     {
         if (pixels.Channels is not (3 or 4)) throw new TextureError($"Expected HxWx3 or HxWx4, got {pixels.Height}x{pixels.Width}x{pixels.Channels}");
         var rgba = pixels.ToRgba();
@@ -336,7 +337,7 @@ public static class Textures
         try
         {
             var header = (flags & ~FlagSrgb) | AlphaFlag(rgba, format);
-            OptimiseDxt(Vtf.Create(data, rgba.Width, rgba.Height, format, header, mipmaps)).Save(outputPath);
+            OptimiseDxt(Vtf.Create(data, rgba.Width, rgba.Height, format, header, mipmaps, coverageReference)).Save(outputPath);
         }
         catch (Exception exception) when (exception is not TextureError)
         {

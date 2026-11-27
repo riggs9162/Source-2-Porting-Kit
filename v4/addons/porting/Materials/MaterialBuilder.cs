@@ -406,9 +406,9 @@ public static class MaterialBuilder
         return options.GenerateVtf && File.Exists(Path.Combine(outputDir, name + (options.Mode == "exo" ? "_base.vtf" : "_color.vtf")));
     }
 
-    private static void Encode(ByteImage pixels, string target, MaterialResult result, MaterialOptions options, PortContext context, VtfFormat? format = null, uint flags = 0)
+    private static void Encode(ByteImage pixels, string target, MaterialResult result, MaterialOptions options, PortContext context, VtfFormat? format = null, uint flags = 0, double? coverageReference = null)
     {
-        Textures.EncodeVtf(pixels, target, format ?? options.TextureFormat, flags, false, options.GenerateMipmaps);
+        Textures.EncodeVtf(pixels, target, format ?? options.TextureFormat, flags, false, options.GenerateMipmaps, coverageReference);
         result.Written.Add(target);
         context.Log($"  wrote {Path.GetFileName(target)}");
     }

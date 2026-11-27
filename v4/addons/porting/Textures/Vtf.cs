@@ -66,14 +66,51 @@ public sealed class Vtf
     /// A texture with one mip from the start says so with the no-mip and no-LOD flags, but one that loses its chain to the
     /// power-of-two rule does not, and that inconsistency is preserved.
     /// </remarks>
-    public static Vtf Create(byte[] rgba, int width, int height, VtfFormat format, uint flags, bool mipmaps)
+    /// <param name="coverageReference">An alpha-test threshold from 0 to 1. Each smaller mip then has its alpha rescaled so the share of
+    /// pixels that pass the test matches the full-size image; see <see cref="PreserveCoverage"/>.</param>
+    public static Vtf Create(byte[] rgba, int width, int height, VtfFormat format, uint flags, bool mipmaps, double? coverageReference = null)
     {
         var count = mipmaps ? MaximumMips(width, height) : 1;
         if (count == 1) flags |= FlagNoMip | FlagNoLod;
         var chain = new List<byte[]> { rgba };
         for (var mip = 1; mip < count; mip++)
             chain.Add(MipFilter.Resize(chain[mip - 1], MipSize(width, mip - 1), MipSize(height, mip - 1), MipSize(width, mip), MipSize(height, mip)));
+        if (coverageReference is { } reference && chain.Count > 1)
+        {
+            var threshold = Math.Clamp(reference, 1.0 / 255.0, 1.0) * 255.0;
+            var target = Coverage(rgba, threshold, 1.0);
+            for (var mip = 1; mip < chain.Count; mip++) chain[mip] = PreserveCoverage(chain[mip], threshold, target);
+        }
         return new Vtf { Width = width, Height = height, Format = VtfFormat.RGBA8888, Flags = flags, Mips = chain }.Convert(format);
+    }
+
+    /// <summary>The share of pixels whose alpha, multiplied by <paramref name="scale"/>, reaches the threshold.</summary>
+    private static double Coverage(byte[] rgba, double threshold, double scale)
+    {
+        var passing = 0;
+        for (var i = 3; i < rgba.Length; i += 4)
+            if (Math.Min(255.0, rgba[i] * scale) >= threshold) passing++;
+        return passing / (double)(rgba.Length / 4);
+    }
+
+    /// <summary>Scales one mip's alpha so as many of its pixels pass the alpha test as in the full-size image.</summary>
+    /// <remarks>Averaging thin leaves and grass blades with the gaps between them drags their alpha under the threshold, so an alpha-tested
+    /// card loses more of its shape at every mip and a tree goes bald at distance. The fix is Castaño's: search for the alpha scale that
+    /// restores the original coverage, then bake it in. Colour is left alone.</remarks>
+    private static byte[] PreserveCoverage(byte[] rgba, double threshold, double target)
+    {
+        double low = 0.0, high = 8.0;
+        for (var step = 0; step < 16; step++)
+        {
+            var middle = (low + high) / 2.0;
+            if (Coverage(rgba, threshold, middle) < target) low = middle;
+            else high = middle;
+        }
+        var scale = high;
+        if (Math.Abs(scale - 1.0) < 1e-3) return rgba;
+        var result = (byte[])rgba.Clone();
+        for (var i = 3; i < result.Length; i += 4) result[i] = (byte)Math.Min(255.0, Math.Round(result[i] * scale));
+        return result;
     }
 
     /// <summary>Returns this texture in another format, re-encoding every mip from its decoded pixels.</summary>
