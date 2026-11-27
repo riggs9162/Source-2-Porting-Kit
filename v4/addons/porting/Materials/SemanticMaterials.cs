@@ -162,6 +162,11 @@ public static partial class SemanticMaterials
                 channels = "RGB";
                 selected = new ByteImage(size.Height, size.Width, 3, ExtractChannels(pixels, pixelCount, 3));
             }
+            else if (role == "tintmask" && basename == "default_mask.tga" && shader is "vr_complex.vfx" or "vr_simple.vfx" && grey && low[0] == 255)
+            {
+                channels = "R";
+                selected = new ByteImage(size.Height, size.Width, 1, ExtractChannels(pixels, pixelCount, 1));
+            }
             else throw new InvalidDataException($"Unsupported builtin default channel semantics: {source.Get("resource").Str()}: {role}");
             if (image.StartsWith('/') || image.Split('/').Contains("..") || image.Contains(':')) throw new InvalidDataException($"Unsafe builtin default image: {image}");
             var target = Path.Combine(directory, image);
