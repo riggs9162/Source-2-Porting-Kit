@@ -12,9 +12,10 @@ public enum VtfFormat
 
 /// <summary>A single-frame VTF held in memory: its header facts and every mip, largest first.</summary>
 /// <remarks>
-/// The writer produces version 7.4 with an 88-byte header, one image resource and no thumbnail. The low-resolution format field
-/// keeps the value the earlier writer stored (0x21) beside zero dimensions, which the engine ignores. Reflectivity stays at the
-/// default 0.2, which is not computed because no shipped material reads it.
+/// The writer produces version 7.4 with a 96-byte header and two resources: a DXT1 thumbnail of at most 16 by 16 and the image.
+/// The thumbnail is not optional. The engine samples it to colour impact debris and dust (render.GetSurfaceColor reads the same
+/// sample), and a texture without one returns garbage such as 41.7 40.3 0, which clamps to bright yellow particles.
+/// Reflectivity stays at the default 0.2.
 /// </remarks>
 public sealed class Vtf
 {
@@ -25,8 +26,8 @@ public sealed class Vtf
     private const uint FlagNoMip = 0x00000100;
     private const uint FlagNoLod = 0x00000200;
     private const uint FlagEnvmap = 0x00004000;
-    private const int HeaderSize = 88;
-    private const int NoThumbnail = 0x21;
+    private const int HeaderSize = 96;
+    private const int ThumbnailLimit = 16;
     private const byte NoDataChunk = 0x02;
 
     public int Width { get; private set; }
@@ -323,10 +324,39 @@ public sealed class Vtf
         output[at + 3] = a;
     }
 
-    /// <summary>Serializes the texture, smallest mip first.</summary>
+    /// <summary>The size Valve's tools give the thumbnail: the image halved until both sides fit in 16 pixels.</summary>
+    private (int Width, int Height) ThumbnailSize()
+    {
+        int width = Width, height = Height;
+        while (width > ThumbnailLimit || height > ThumbnailLimit)
+        {
+            width = Math.Max(1, width >> 1);
+            height = Math.Max(1, height >> 1);
+        }
+        return (width, height);
+    }
+
+    /// <summary>Builds the DXT1 thumbnail from the smallest decodable mip that is still at least the thumbnail's size.</summary>
+    private byte[] Thumbnail(int width, int height)
+    {
+        var source = 0;
+        for (var mip = MipCount - 1; mip > 0; mip--)
+        {
+            if (MipSize(Width, mip) < width || MipSize(Height, mip) < height || !CanDecode(mip)) continue;
+            source = mip;
+            break;
+        }
+        var pixels = MipFilter.Resize(Decode(source).Data, MipSize(Width, source), MipSize(Height, source), width, height);
+        return Dxt.Compress(pixels, width, height, VtfFormat.DXT1, 1);
+    }
+
+    /// <summary>Serializes the texture: header, thumbnail, then the mips smallest first.</summary>
     public byte[] Bake()
     {
-        var size = HeaderSize + Mips.Sum(mip => mip.Length);
+        var (thumbnailWidth, thumbnailHeight) = ThumbnailSize();
+        var thumbnail = Thumbnail(thumbnailWidth, thumbnailHeight);
+        var image = HeaderSize + thumbnail.Length;
+        var size = image + Mips.Sum(mip => mip.Length);
         var file = new byte[size];
         var span = file.AsSpan();
         "VTF\0"u8.CopyTo(span);
@@ -343,13 +373,18 @@ public sealed class Vtf
         BinaryPrimitives.WriteSingleLittleEndian(span[48..], 1f);
         BinaryPrimitives.WriteInt32LittleEndian(span[52..], (int)Format);
         file[56] = (byte)MipCount;
-        BinaryPrimitives.WriteInt32LittleEndian(span[57..], NoThumbnail);
+        BinaryPrimitives.WriteInt32LittleEndian(span[57..], (int)VtfFormat.DXT1);
+        file[61] = (byte)thumbnailWidth;
+        file[62] = (byte)thumbnailHeight;
         BinaryPrimitives.WriteUInt16LittleEndian(span[63..], 1);
-        BinaryPrimitives.WriteInt32LittleEndian(span[68..], 1);
-        file[80] = 0x30;
-        if (size - HeaderSize <= 4) file[83] = NoDataChunk;
+        BinaryPrimitives.WriteInt32LittleEndian(span[68..], 2);
+        file[80] = 0x01;
         BinaryPrimitives.WriteInt32LittleEndian(span[84..], HeaderSize);
-        var position = HeaderSize;
+        file[88] = 0x30;
+        if (size - image <= 4) file[91] = NoDataChunk;
+        BinaryPrimitives.WriteInt32LittleEndian(span[92..], image);
+        thumbnail.CopyTo(file, HeaderSize);
+        var position = image;
         for (var mip = MipCount - 1; mip >= 0; mip--)
         {
             Mips[mip].CopyTo(file, position);
