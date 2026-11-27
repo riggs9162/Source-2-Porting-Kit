@@ -1,14 +1,15 @@
+using System.Runtime.InteropServices;
+using Avalonia;
 using PortingKit.Core;
 using PortingKit.Core.Automation;
 
 namespace PortingKit.Desktop;
 
-internal static class Program
+internal static partial class Program
 {
     [STAThread]
-    private static void Main(string[] args)
+    private static int Main(string[] args)
     {
-        ApplicationConfiguration.Initialize();
         var root = Argument(args, "--root") ?? FindRoot();
         var state = Argument(args, "--state");
         using var instance = new Mutex(true, "Local\\S2KitV4-" + Convert.ToHexString(
@@ -16,8 +17,8 @@ internal static class Program
             out var first);
         if (!first)
         {
-            MessageBox.Show("Source Backport is already running with this settings directory.", AppIdentity.Name);
-            return;
+            Alert("Source Backport is already running with this settings directory.", AppIdentity.Name);
+            return 1;
         }
         KitHost? host = null;
         try
@@ -27,16 +28,16 @@ internal static class Program
                 await AgentClient.ReleaseIdleHeadlessAsync(root, state);
                 return await KitHost.OpenAsync(root, state, hostKind: "desktop");
             }).GetAwaiter().GetResult();
-            Application.ThreadException += (_, e) =>
-            {
-                host.Log.Write(LogLevel.Error, "desktop", e.Exception.ToString());
-                MessageBox.Show(e.Exception.Message, AppIdentity.Name, MessageBoxButtons.OK, MessageBoxIcon.Error);
-            };
-            Application.Run(new MainWindow(host));
+            var opened = host;
+            AppBuilder.Configure(() => new App(opened)).UseWin32().UseSkia().LogToTrace()
+                .StartWithClassicDesktopLifetime(args);
+            return 0;
         }
         catch (Exception exception)
         {
-            MessageBox.Show(exception.Message, AppIdentity.Name + " could not start", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            host?.Log.Write(LogLevel.Error, "desktop", exception.ToString());
+            Alert(exception.Message, AppIdentity.Name + " could not start");
+            return 1;
         }
         finally
         {
@@ -58,4 +59,10 @@ internal static class Program
                 return directory.FullName;
         return Environment.CurrentDirectory;
     }
+
+    /// <summary>Reports a failure before the UI framework is running, or after it has stopped.</summary>
+    private static void Alert(string message, string title) => MessageBoxW(0, message, title, 0x10);
+
+    [LibraryImport("user32.dll", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial int MessageBoxW(nint owner, string text, string caption, uint type);
 }

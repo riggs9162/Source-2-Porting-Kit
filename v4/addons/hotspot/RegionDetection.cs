@@ -6,8 +6,8 @@ public static class RegionDetection
     public static HotspotRect[] Detect(TexturePreview preview, int minimum, int snap, CancellationToken token)
     {
         if (minimum < 1 || snap < 0) throw new ArgumentException("Minimum region size must be positive and snapping nonnegative.");
-        var w = preview.Bitmap.Width; var h = preview.Bitmap.Height;
-        var data = TexturePreview.Pixels(preview.Bitmap);
+        var w = preview.PixelWidth; var h = preview.PixelHeight;
+        var data = preview.Pixels;
         var regions = new List<HotspotRect>();
         var minX = Math.Max(1, (int)Math.Ceiling((double)minimum * w / preview.Width));
         var minY = Math.Max(1, (int)Math.Ceiling((double)minimum * h / preview.Height));

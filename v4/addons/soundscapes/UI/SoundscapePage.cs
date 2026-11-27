@@ -1,4 +1,17 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Globalization;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Templates;
+using Avalonia.Data;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using PortingKit.Desktop;
 
 namespace PortingKit.Addons.Soundscapes;
@@ -62,7 +75,57 @@ internal sealed record PreviewRule(string Soundscape, bool Loop, IReadOnlyList<s
     }
 }
 
-internal sealed class SoundscapeWorkspace : UserControl
+/// <summary>One soundscape in the list. Its tick mirrors membership in the workspace's picked set.</summary>
+internal sealed class SoundscapeRow : INotifyPropertyChanged
+{
+    private readonly HashSet<string> picked;
+    private readonly Action changed;
+
+    /// <summary>Wraps one soundscape for the list.</summary>
+    /// <param name="entry">The soundscape shown on the row.</param>
+    /// <param name="picked">The workspace's set of ticked soundscape names, shared by every row.</param>
+    /// <param name="changed">Called after the tick changes from the row itself, so the port button can follow.</param>
+    public SoundscapeRow(SoundscapeEntry entry, HashSet<string> picked, Action changed)
+    {
+        Entry = entry;
+        this.picked = picked;
+        this.changed = changed;
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public SoundscapeEntry Entry { get; }
+
+    public string Name => Entry.Name;
+
+    public string Script => Entry.File;
+
+    public string Kind => Entry.Kind;
+
+    public string RuleCount => (Entry.Events + Entry.Rules + Entry.Nested).ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>Whether the soundscape is ticked for porting. Setting it updates the picked set and the port button.</summary>
+    public bool Picked
+    {
+        get => picked.Contains(Name);
+        set
+        {
+            if (value) picked.Add(Name);
+            else picked.Remove(Name);
+            changed();
+            Refresh();
+        }
+    }
+
+    /// <summary>Tells the list that the tick changed from outside the row.</summary>
+    public void Refresh() => PropertyChanged?.Invoke(this, new(nameof(Picked)));
+}
+
+/// <summary>One rule line of the Sounds tab, already formatted for display.</summary>
+internal sealed record RuleLine(string Plays, string Sound, string Volume, string Every, string Where, string Tooltip);
+
+/// <summary>Lists a game's soundscapes, previews them, and queues the port job for the ticked ones.</summary>
+internal sealed class SoundscapeWorkspace : UserControl, IDisposable
 {
     private const string PortToolId = "soundscapes/port";
     private readonly IAddonContext addon;
@@ -70,29 +133,31 @@ internal sealed class SoundscapeWorkspace : UserControl
     private readonly CancellationTokenSource lifetime = new();
     private readonly SoundPlayer player = new();
     private readonly Random random = new();
-    private readonly System.Windows.Forms.Timer debounce = new() { Interval = 600 };
-    private readonly List<System.Windows.Forms.Timer> schedules = [];
+    private readonly DispatcherTimer debounce = new() { Interval = TimeSpan.FromMilliseconds(600) };
+    private readonly List<DispatcherTimer> schedules = [];
     private readonly HashSet<string> picked = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<SoundscapeEntry> shown = [];
-    private readonly TextBox sourceBox = new() { Anchor = AnchorStyles.Left | AnchorStyles.Right, PlaceholderText = "vpk:S:/SteamLibrary/steamapps/common/Half-Life Alyx/game/hlvr/pak01_dir.vpk:scripts/" };
-    private readonly TextBox searchBox = new() { Anchor = AnchorStyles.Left | AnchorStyles.Right, PlaceholderText = "Filter by name or script" };
-    private readonly DataGridView list = KitStyle.Grid();
-    private readonly DataGridView rulesGrid = KitStyle.Grid();
-    private readonly TextBox scriptBox = new() { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Both, WordWrap = false };
-    private readonly TextBox notesBox = new() { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical };
-    private readonly TextBox outputBox = new() { Anchor = AnchorStyles.Left | AnchorStyles.Right };
-    private readonly TextBox prefixBox = new() { Anchor = AnchorStyles.Left | AnchorStyles.Right };
-    private readonly TextBox namePrefixBox = Field();
-    private readonly TextBox eventPrefixBox = Field();
-    private readonly TextBox scriptNameBox = Field();
-    private readonly TextBox luaNameBox = Field();
-    private readonly TextBox gmodBox = Field();
-    private readonly TextBox eventsBox = new() { Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Vertical, Width = KitStyle.Scale(360), Height = KitStyle.Scale(80) };
-    private readonly CheckBox foldCheck = new() { Text = "Fold surround beds to their front pair", AutoSize = true };
-    private readonly CheckBox soundsCheck = new() { Text = "Port the sounds", AutoSize = true };
-    private readonly CheckBox manifestCheck = new() { Text = "Merge into Garry's Mod's soundscape manifest", AutoSize = true };
-    private readonly Label status = KitStyle.Label("Paste a source to list its soundscapes.", 9);
-    private readonly Label playing = KitStyle.Label("", 9);
+    private readonly ObservableCollection<SoundscapeRow> rows = [];
+    private readonly ObservableCollection<RuleLine> ruleLines = [];
+    private readonly TextBox sourceBox = new() { Watermark = "vpk:S:/SteamLibrary/steamapps/common/Half-Life Alyx/game/hlvr/pak01_dir.vpk:scripts/" };
+    private readonly TextBox searchBox = new() { Watermark = "Filter by name or script" };
+    private readonly ListBox list = new() { SelectionMode = SelectionMode.Multiple, ItemTemplate = new FuncDataTemplate<SoundscapeRow>((_, _) => SoundscapeRowView(), true) };
+    private readonly ListBox rulesList = new() { ItemTemplate = new FuncDataTemplate<RuleLine>((_, _) => RuleRowView(), true) };
+    private readonly TextBox scriptBox = ReadOnlyBox(TextWrapping.NoWrap, mono: true);
+    private readonly TextBox notesBox = ReadOnlyBox(TextWrapping.Wrap, mono: false);
+    private readonly TextBox outputBox = new();
+    private readonly TextBox prefixBox = new() { Watermark = "my_name/hlvr" };
+    private readonly TextBox namePrefixBox = InputField();
+    private readonly TextBox eventPrefixBox = InputField();
+    private readonly TextBox scriptNameBox = InputField();
+    private readonly TextBox luaNameBox = InputField();
+    private readonly TextBox gmodBox = InputField();
+    private readonly TextBox eventsBox = ExtraEventsBox();
+    private readonly CheckBox foldCheck = new() { Content = "Fold surround beds to their front pair" };
+    private readonly CheckBox soundsCheck = new() { Content = "Port the sounds" };
+    private readonly CheckBox manifestCheck = new() { Content = "Merge into Garry's Mod's soundscape manifest" };
+    private readonly TextBlock status = Kit.Text("Paste a source to list its soundscapes.");
+    private readonly TextBlock playing = Kit.Text("");
     private readonly Button portButton;
     private GameSource? source;
     private SoundscapeLibrary? library;
@@ -104,203 +169,294 @@ internal sealed class SoundscapeWorkspace : UserControl
     private int playVersion;
     private bool restoring;
     private bool filling;
+    private bool disposed;
     private SoundscapeEntry? previewed;
 
+    /// <summary>Builds the page and restores the draft the user left last time.</summary>
     public SoundscapeWorkspace(IAddonContext addon, DesktopContext desktop)
     {
         this.addon = addon;
         this.desktop = desktop;
-        Dock = DockStyle.Fill;
-        Padding = new(12);
-        portButton = KitStyle.PrimaryButton("Port ticked soundscapes", async (_, _) => await PortAsync());
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6 };
-        root.ColumnStyles.Add(new(SizeType.Percent, 100));
-        foreach (var style in new[] { SizeType.AutoSize, SizeType.AutoSize, SizeType.AutoSize, SizeType.Percent, SizeType.AutoSize, SizeType.AutoSize })
-            root.RowStyles.Add(style == SizeType.Percent ? new(style, 100) : new(style));
-        root.Controls.Add(KitStyle.Label("Soundscape port", 19, true), 0, 0);
-        root.Controls.Add(KitStyle.Label("Paste a game's pack, tick the soundscapes you want and port them. You get a Source 1 soundscape script, Lua definitions for every sound event, and the sounds under your own folder."), 0, 1);
-        root.Controls.Add(SourceRow(), 0, 2);
-        root.Controls.Add(Body(), 0, 3);
-        root.Controls.Add(OutputRow(), 0, 4);
-        root.Controls.Add(Footer(), 0, 5);
-        Controls.Add(root);
+        portButton = Kit.Primary(Kit.Button("Port ticked soundscapes", () => Run(PortAsync)));
+        list.ItemsSource = rows;
+        rulesList.ItemsSource = ruleLines;
+        Padding = new Thickness(28, 24, 28, 20);
+        Content = Page();
 
-        debounce.Tick += async (_, _) =>
+        debounce.Tick += (_, _) =>
         {
             debounce.Stop();
-            await LoadSourceAsync();
+            Run(LoadSourceAsync);
         };
         sourceBox.TextChanged += (_, _) => Restart(debounce);
         searchBox.TextChanged += (_, _) => RefreshList();
         eventsBox.TextChanged += (_, _) => UpdatePortButton();
-        list.CurrentCellChanged += async (_, _) => await SelectionChangedAsync();
-        list.CellClick += (_, e) =>
+        list.SelectionChanged += (_, _) => Run(SelectionChangedAsync);
+        list.AddHandler(InputElement.KeyDownEvent, new EventHandler<KeyEventArgs>(ListKeyDown), RoutingStrategies.Tunnel);
+        rulesList.DoubleTapped += (_, e) =>
         {
-            if (e.ColumnIndex == 0 && e.RowIndex >= 0) Toggle([e.RowIndex]);
+            if (e.Source is Visual visual && visual.FindAncestorOfType<ListBoxItem>() is not null)
+                Run(PlayRuleAsync);
         };
-        list.KeyDown += (_, e) =>
-        {
-            if (e.KeyCode != Keys.Space) return;
-            Toggle(list.SelectedRows.Cast<DataGridViewRow>().Select(row => row.Index));
-            e.Handled = true;
-        };
-        rulesGrid.CellDoubleClick += async (_, _) => await PlayRuleAsync();
-        foldCheck.CheckedChanged += async (_, _) => await OptionChangedAsync();
-        prefixBox.Leave += async (_, _) => await OptionChangedAsync();
-        namePrefixBox.Leave += async (_, _) => await OptionChangedAsync();
+        foldCheck.IsCheckedChanged += (_, _) => Run(OptionChangedAsync);
+        prefixBox.LostFocus += (_, _) => Run(OptionChangedAsync);
+        namePrefixBox.LostFocus += (_, _) => Run(OptionChangedAsync);
         Restore();
     }
 
-    private static TextBox Field() => new() { Width = KitStyle.Scale(360) };
+    private static TextBox InputField() => new() { Width = 360 * Kit.Scale };
 
-    private static void Restart(System.Windows.Forms.Timer timer)
+    private static TextBox ExtraEventsBox()
+    {
+        var box = new TextBox { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Width = 360 * Kit.Scale, Height = 80 * Kit.Scale };
+        ScrollViewer.SetVerticalScrollBarVisibility(box, ScrollBarVisibility.Auto);
+        return box;
+    }
+
+    private static TextBox ReadOnlyBox(TextWrapping wrapping, bool mono)
+    {
+        var box = new TextBox { IsReadOnly = true, AcceptsReturn = true, TextWrapping = wrapping };
+        ScrollViewer.SetHorizontalScrollBarVisibility(box, ScrollBarVisibility.Auto);
+        ScrollViewer.SetVerticalScrollBarVisibility(box, ScrollBarVisibility.Auto);
+        return mono ? box.Bind(TextBox.FontFamilyProperty, KitKeys.Mono).Bind(TextBox.FontSizeProperty, KitKeys.SizeSmall) : box;
+    }
+
+    private static void Restart(DispatcherTimer timer)
     {
         timer.Stop();
         timer.Start();
     }
 
+    /// <summary>Starts asynchronous work from a UI event without blocking it, and reports a failure in a dialog.</summary>
+    private void Run(Func<Task> work) => _ = RunAsync(work);
+
+    private async Task RunAsync(Func<Task> work)
+    {
+        try
+        {
+            await work();
+        }
+        catch (Exception exception)
+        {
+            await KitDialogs.ShowErrorAsync(this, exception);
+        }
+    }
+
+    private static T At<T>(T control, int column = 0, int row = 0) where T : Control
+    {
+        Grid.SetColumn(control, column);
+        Grid.SetRow(control, row);
+        return control;
+    }
+
+    private static T Spaced<T>(T control) where T : Control
+    {
+        control.Margin = new Thickness(0, 0, 8, 8);
+        return control;
+    }
+
+    private static TextBlock FieldLabel(string text)
+    {
+        var label = Kit.Text(text, weight: FontWeight.SemiBold);
+        label.VerticalAlignment = VerticalAlignment.Center;
+        label.TextWrapping = TextWrapping.NoWrap;
+        return label;
+    }
+
+    private static TextBlock ColumnTitle(string text)
+    {
+        var title = Kit.Text(text, KitKeys.SizeSmall, KitKeys.Muted, FontWeight.SemiBold);
+        title.TextWrapping = TextWrapping.NoWrap;
+        return title;
+    }
+
+    private static TextBlock RowText(string path)
+    {
+        var text = Kit.Text("");
+        text.TextWrapping = TextWrapping.NoWrap;
+        text.TextTrimming = TextTrimming.CharacterEllipsis;
+        text.VerticalAlignment = VerticalAlignment.Center;
+        text.Bind(TextBlock.TextProperty, new Binding(path));
+        return text;
+    }
+
+    private static ColumnDefinitions Columns(params GridLength[] widths)
+    {
+        var columns = new ColumnDefinitions();
+        foreach (var width in widths)
+            columns.Add(new ColumnDefinition(width));
+        return columns;
+    }
+
+    private static ColumnDefinitions SoundscapeColumns() => Columns(
+        new GridLength(36 * Kit.Scale), GridLength.Star, new GridLength(150 * Kit.Scale), new GridLength(80 * Kit.Scale), new GridLength(52 * Kit.Scale));
+
+    private static ColumnDefinitions RuleColumns() => Columns(
+        new GridLength(64 * Kit.Scale), GridLength.Star, new GridLength(72 * Kit.Scale), new GridLength(72 * Kit.Scale), new GridLength(150 * Kit.Scale));
+
+    private static Grid Cells(ColumnDefinitions columns, params Control[] cells)
+    {
+        var grid = new Grid { ColumnDefinitions = columns, ColumnSpacing = 8 };
+        for (var index = 0; index < cells.Length; index++)
+            grid.Children.Add(At(cells[index], index));
+        return grid;
+    }
+
+    private static Grid HeaderRow(ColumnDefinitions columns, params string[] titles)
+    {
+        var header = Cells(columns, titles.Select(ColumnTitle).Cast<Control>().ToArray());
+        header.Margin = new Thickness(10, 0, 10, 4);
+        return header;
+    }
+
+    private static Control SoundscapeRowView()
+    {
+        var check = new CheckBox { VerticalAlignment = VerticalAlignment.Center };
+        check.Bind(ToggleButton.IsCheckedProperty, new Binding(nameof(SoundscapeRow.Picked)) { Mode = BindingMode.TwoWay });
+        var row = Cells(
+            SoundscapeColumns(),
+            check,
+            RowText(nameof(SoundscapeRow.Name)),
+            RowText(nameof(SoundscapeRow.Script)),
+            RowText(nameof(SoundscapeRow.Kind)),
+            RowText(nameof(SoundscapeRow.RuleCount)));
+        return row.Bind(Layoutable.MinHeightProperty, KitKeys.RowHeight);
+    }
+
+    private static Control RuleRowView()
+    {
+        var sound = RowText(nameof(RuleLine.Sound));
+        sound.Bind(ToolTip.TipProperty, new Binding(nameof(RuleLine.Tooltip)));
+        return Cells(
+            RuleColumns(),
+            RowText(nameof(RuleLine.Plays)),
+            sound,
+            RowText(nameof(RuleLine.Volume)),
+            RowText(nameof(RuleLine.Every)),
+            RowText(nameof(RuleLine.Where))).Bind(Layoutable.MinHeightProperty, KitKeys.RowHeight);
+    }
+
+    private Control Page()
+    {
+        var page = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto,Auto"), RowSpacing = 12 };
+        var header = new StackPanel { Spacing = 6 };
+        header.Children.Add(Kit.Heading("Soundscape port"));
+        header.Children.Add(Kit.Muted("Paste a game's pack, tick the soundscapes you want and port them. You get a Source 1 soundscape script, Lua definitions for every sound event, and the sounds under your own folder."));
+        page.Children.Add(At(header, 0, 0));
+        page.Children.Add(At(SourceRow(), 0, 1));
+        page.Children.Add(At(Body(), 0, 2));
+        page.Children.Add(At(OutputRow(), 0, 3));
+        page.Children.Add(At(Footer(), 0, 4));
+        return page;
+    }
+
     private Control SourceRow()
     {
-        var row = Columns(SizeType.AutoSize, SizeType.Percent, SizeType.AutoSize);
-        row.Controls.Add(Caption("Source"), 0, 0);
-        row.Controls.Add(sourceBox, 1, 0);
-        row.Controls.Add(KitStyle.Button("Browse...", (_, _) =>
-        {
-            using var dialog = new OpenFileDialog { Filter = "Game pack (*_dir.vpk)|*_dir.vpk|Soundscape script (*.txt)|*.txt", CheckFileExists = true };
-            if (dialog.ShowDialog(this) == DialogResult.OK) sourceBox.Text = dialog.FileName.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase) ? $"vpk:{dialog.FileName.Replace('\\', '/')}:scripts/" : dialog.FileName;
-        }), 2, 0);
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 12 };
+        row.Children.Add(At(FieldLabel("Source"), 0));
+        row.Children.Add(At(Kit.PathBox(sourceBox, BrowseSourceAsync), 1));
         return row;
     }
 
     private Control Body()
     {
-        var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new(0, 6, 0, 6) };
-        body.ColumnStyles.Add(new(SizeType.Percent, 46));
-        body.ColumnStyles.Add(new(SizeType.Percent, 54));
-        body.RowStyles.Add(new(SizeType.Percent, 100));
-
-        var left = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new(0, 0, 8, 0) };
-        left.ColumnStyles.Add(new(SizeType.Percent, 100));
-        left.RowStyles.Add(new(SizeType.AutoSize));
-        left.RowStyles.Add(new(SizeType.Percent, 100));
-        var filter = Columns(SizeType.Percent, SizeType.AutoSize, SizeType.AutoSize);
-        filter.Controls.Add(searchBox, 0, 0);
-        filter.Controls.Add(KitStyle.Button("Tick shown", (_, _) => TickShown(true)), 1, 0);
-        filter.Controls.Add(KitStyle.Button("Untick all", (_, _) => TickShown(false)), 2, 0);
-        left.Controls.Add(filter, 0, 0);
-        list.MultiSelect = true;
-        list.Columns.Add(new DataGridViewCheckBoxColumn { Name = "port", HeaderText = "", FillWeight = 14 });
-        list.Columns.Add(new DataGridViewTextBoxColumn { Name = "name", HeaderText = "Soundscape", FillWeight = 100 });
-        list.Columns.Add(new DataGridViewTextBoxColumn { Name = "script", HeaderText = "Script", FillWeight = 60 });
-        list.Columns.Add(new DataGridViewTextBoxColumn { Name = "kind", HeaderText = "Kind", FillWeight = 30 });
-        list.Columns.Add(new DataGridViewTextBoxColumn { Name = "rules", HeaderText = "Rules", FillWeight = 22 });
-        left.Controls.Add(list, 0, 1);
-        body.Controls.Add(left, 0, 0);
-
-        var right = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
-        right.ColumnStyles.Add(new(SizeType.Percent, 100));
-        right.RowStyles.Add(new(SizeType.AutoSize));
-        right.RowStyles.Add(new(SizeType.Percent, 100));
-        var listen = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new(0, 0, 0, 4) };
-        listen.Controls.Add(KitStyle.Button("Play soundscape", async (_, _) => await PlaySoundscapeAsync()));
-        listen.Controls.Add(KitStyle.Button("Play sound", async (_, _) => await PlayRuleAsync()));
-        listen.Controls.Add(KitStyle.Button("Stop", (_, _) => StopPlayback()));
-        playing.Margin = new(4, 8, 0, 0);
-        listen.Controls.Add(playing);
-        right.Controls.Add(listen, 0, 0);
-        var tabs = new TabControl { Dock = DockStyle.Fill };
-        rulesGrid.Columns.Add("kind", "Plays");
-        rulesGrid.Columns.Add("sound", "Sound");
-        rulesGrid.Columns.Add("volume", "Volume");
-        rulesGrid.Columns.Add("time", "Every");
-        rulesGrid.Columns.Add("where", "Where");
-        rulesGrid.Columns[0].FillWeight = 26;
-        rulesGrid.Columns[1].FillWeight = 120;
-        rulesGrid.Columns[2].FillWeight = 30;
-        rulesGrid.Columns[3].FillWeight = 30;
-        rulesGrid.Columns[4].FillWeight = 44;
-        scriptBox.Font = KitStyle.Font(9, mono: true);
-        tabs.TabPages.Add(Tab("Sounds", rulesGrid));
-        tabs.TabPages.Add(Tab("Ported script", scriptBox));
-        tabs.TabPages.Add(Tab("Notes", notesBox));
-        tabs.TabPages.Add(Tab("Options", OptionsPanel()));
-        right.Controls.Add(tabs, 0, 1);
-        body.Controls.Add(right, 1, 0);
+        var body = new Grid { ColumnDefinitions = new ColumnDefinitions("46*,54*"), ColumnSpacing = 16, Margin = new Thickness(0, 6) };
+        body.Children.Add(At(Soundscapes(), 0));
+        body.Children.Add(At(Details(), 1));
         return body;
+    }
+
+    private Control Soundscapes()
+    {
+        var left = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*"), RowSpacing = 8 };
+        var filter = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), ColumnSpacing = 8 };
+        filter.Children.Add(At(searchBox, 0));
+        filter.Children.Add(At(Kit.Button("Tick shown", () => TickShown(true)), 1));
+        filter.Children.Add(At(Kit.Button("Untick all", () => TickShown(false)), 2));
+        left.Children.Add(At(filter, 0, 0));
+        left.Children.Add(At(HeaderRow(SoundscapeColumns(), "", "Soundscape", "Script", "Kind", "Rules"), 0, 1));
+        left.Children.Add(At(Kit.Card(list, 0), 0, 2));
+        return left;
+    }
+
+    private Control Details()
+    {
+        var right = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 8 };
+        right.Children.Add(At(Listen(), 0, 0));
+        right.Children.Add(At(Tabs(), 0, 1));
+        return right;
+    }
+
+    private Control Listen()
+    {
+        var listen = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
+        listen.Children.Add(Spaced(Kit.Button("Play soundscape", () => Run(PlaySoundscapeAsync))));
+        listen.Children.Add(Spaced(Kit.Button("Play sound", () => Run(PlayRuleAsync))));
+        listen.Children.Add(Spaced(Kit.Button("Stop", StopPlayback)));
+        playing.Margin = new Thickness(4, 8, 0, 0);
+        listen.Children.Add(playing);
+        return listen;
+    }
+
+    private Control Tabs()
+    {
+        var tabs = new TabControl();
+        tabs.Items.Add(new TabItem { Header = "Sounds", Content = RulesPanel() });
+        tabs.Items.Add(new TabItem { Header = "Ported script", Content = scriptBox });
+        tabs.Items.Add(new TabItem { Header = "Notes", Content = notesBox });
+        tabs.Items.Add(new TabItem { Header = "Options", Content = OptionsPanel() });
+        return tabs;
+    }
+
+    private Control RulesPanel()
+    {
+        var panel = new Grid { RowDefinitions = new RowDefinitions("Auto,*"), RowSpacing = 8 };
+        panel.Children.Add(At(HeaderRow(RuleColumns(), "Plays", "Sound", "Volume", "Every", "Where"), 0, 0));
+        panel.Children.Add(At(Kit.Card(rulesList, 0), 0, 1));
+        return panel;
     }
 
     private Control OptionsPanel()
     {
-        var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoScroll = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new(8) };
-        void Add(string label, Control control, string help)
-        {
-            panel.Controls.Add(KitStyle.Label(label, 10, true));
-            panel.Controls.Add(control);
-            var caption = KitStyle.Label(help, 9);
-            caption.MaximumSize = new(KitStyle.Scale(420), 0);
-            panel.Controls.Add(caption);
-        }
-        Add("Script name", scriptNameBox, "Written as scripts/<name>.txt. Name it soundscapes_<map name> and that map loads it by itself.");
-        Add("Lua file name", luaNameBox, "Written as lua/autorun/<name>.lua. It registers every sound event the soundscapes use.");
-        Add("Soundscape name prefix", namePrefixBox, "Optional. Soundscape names are shared by the whole game, so a ported one replaces a stock one of the same name.");
-        Add("Sound event name prefix", eventPrefixBox, "Optional. Put before every sound event name in the Lua definitions.");
-        Add("Extra sound events", eventsBox, "Optional. Sound events to port although no ticked soundscape uses them, one per line. * matches any run of characters.");
-        panel.Controls.Add(foldCheck);
-        panel.Controls.Add(soundsCheck);
-        panel.Controls.Add(manifestCheck);
-        Add("Garry's Mod game folder", gmodBox, "The garrysmod folder. Only needed to merge the manifest, for scripts that are not named after a map.");
-        return panel;
+        var panel = new StackPanel { Spacing = 14, Margin = new Thickness(8) };
+        panel.Children.Add(Option("Script name", scriptNameBox, "Written as scripts/<name>.txt. Name it soundscapes_<map name> and that map loads it by itself."));
+        panel.Children.Add(Option("Lua file name", luaNameBox, "Written as lua/autorun/<name>.lua. It registers every sound event the soundscapes use."));
+        panel.Children.Add(Option("Soundscape name prefix", namePrefixBox, "Optional. Soundscape names are shared by the whole game, so a ported one replaces a stock one of the same name."));
+        panel.Children.Add(Option("Sound event name prefix", eventPrefixBox, "Optional. Put before every sound event name in the Lua definitions."));
+        panel.Children.Add(Option("Extra sound events", eventsBox, "Optional. Sound events to port although no ticked soundscape uses them, one per line. * matches any run of characters."));
+        panel.Children.Add(foldCheck);
+        panel.Children.Add(soundsCheck);
+        panel.Children.Add(manifestCheck);
+        panel.Children.Add(Option("Garry's Mod game folder", gmodBox, "The garrysmod folder. Only needed to merge the manifest, for scripts that are not named after a map."));
+        return new ScrollViewer { Content = panel };
+    }
+
+    private static StackPanel Option(string label, Control input, string help)
+    {
+        var field = Kit.Field(label, input, help);
+        field.MaxWidth = 420 * Kit.Scale;
+        return field;
     }
 
     private Control OutputRow()
     {
-        var row = Columns(SizeType.AutoSize, SizeType.Percent, SizeType.AutoSize, SizeType.AutoSize, SizeType.Percent);
-        row.ColumnStyles[1].Width = 62;
-        row.ColumnStyles[4].Width = 38;
-        row.Controls.Add(Caption("Output folder"), 0, 0);
-        row.Controls.Add(outputBox, 1, 0);
-        row.Controls.Add(KitStyle.Button("Browse...", (_, _) =>
-        {
-            using var dialog = new FolderBrowserDialog();
-            if (dialog.ShowDialog(this) == DialogResult.OK) outputBox.Text = dialog.SelectedPath;
-        }), 2, 0);
-        row.Controls.Add(Caption("Sound folder"), 3, 0);
-        prefixBox.PlaceholderText = "my_name/hlvr";
-        row.Controls.Add(prefixBox, 4, 0);
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,62*,Auto,Auto,38*"), ColumnSpacing = 12 };
+        row.Children.Add(At(FieldLabel("Output folder"), 0));
+        row.Children.Add(At(outputBox, 1));
+        row.Children.Add(At(Kit.Button("Browse...", BrowseOutputAsync), 2));
+        row.Children.Add(At(FieldLabel("Sound folder"), 3));
+        row.Children.Add(At(prefixBox, 4));
         return row;
     }
 
     private Control Footer()
     {
-        var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Margin = new(0, 6, 0, 0) };
-        footer.Controls.Add(portButton);
-        footer.Controls.Add(KitStyle.Button("View jobs", (_, _) => desktop.OpenTool("jobs")));
-        status.Margin = new(6, 8, 0, 0);
-        footer.Controls.Add(status);
+        var footer = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+        footer.Children.Add(Spaced(portButton));
+        footer.Children.Add(Spaced(Kit.Button("View jobs", () => desktop.OpenTool("jobs"))));
+        status.Margin = new Thickness(6, 8, 0, 0);
+        footer.Children.Add(status);
         return footer;
-    }
-
-    private static TableLayoutPanel Columns(params SizeType[] columns)
-    {
-        var row = new TableLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, ColumnCount = columns.Length, RowCount = 1, Margin = new(0, 2, 0, 2) };
-        foreach (var column in columns) row.ColumnStyles.Add(column == SizeType.Percent ? new(column, 100) : new(column));
-        row.RowStyles.Add(new(SizeType.AutoSize));
-        return row;
-    }
-
-    private static Label Caption(string text)
-    {
-        var label = KitStyle.Label(text, 10, true);
-        label.Margin = new(0, 6, 8, 0);
-        return label;
-    }
-
-    private static TabPage Tab(string title, Control content)
-    {
-        var page = new TabPage(title);
-        content.Dock = DockStyle.Fill;
-        page.Controls.Add(content);
-        return page;
     }
 
     private void Restore()
@@ -316,41 +472,45 @@ internal sealed class SoundscapeWorkspace : UserControl
         luaNameBox.Text = Saved("lua_name", "ports_sound_events");
         eventsBox.Text = Saved("events", "");
         gmodBox.Text = Saved("gmod", "");
-        foldCheck.Checked = Saved("fold_surround", "True") != "False";
-        soundsCheck.Checked = Saved("port_sounds", "True") != "False";
-        manifestCheck.Checked = Saved("manifest", "none") == "merge";
+        foldCheck.IsChecked = Saved("fold_surround", "True") != "False";
+        soundsCheck.IsChecked = Saved("port_sounds", "True") != "False";
+        manifestCheck.IsChecked = Saved("manifest", "none") == "merge";
         restoring = false;
         sourceBox.Text = Saved("source", "");
         UpdatePortButton();
     }
 
+    private static string Typed(TextBox box) => (box.Text ?? "").Trim();
+
+    private static bool IsOn(CheckBox box) => box.IsChecked == true;
+
     private Dictionary<string, string> Arguments(string soundscapes) => new(StringComparer.Ordinal)
     {
-        ["source"] = sourceBox.Text.Trim(),
+        ["source"] = Typed(sourceBox),
         ["soundscapes"] = soundscapes,
-        ["events"] = eventsBox.Text.Trim(),
-        ["output"] = outputBox.Text.Trim(),
-        ["sound_prefix"] = prefixBox.Text.Trim(),
-        ["name_prefix"] = namePrefixBox.Text.Trim(),
-        ["event_prefix"] = eventPrefixBox.Text.Trim(),
-        ["script_name"] = scriptNameBox.Text.Trim(),
-        ["lua_name"] = luaNameBox.Text.Trim(),
-        ["fold_surround"] = foldCheck.Checked.ToString(),
-        ["port_sounds"] = soundsCheck.Checked.ToString(),
-        ["manifest"] = manifestCheck.Checked ? "merge" : "none",
-        ["gmod"] = gmodBox.Text.Trim(),
+        ["events"] = Typed(eventsBox),
+        ["output"] = Typed(outputBox),
+        ["sound_prefix"] = Typed(prefixBox),
+        ["name_prefix"] = Typed(namePrefixBox),
+        ["event_prefix"] = Typed(eventPrefixBox),
+        ["script_name"] = Typed(scriptNameBox),
+        ["lua_name"] = Typed(luaNameBox),
+        ["fold_surround"] = IsOn(foldCheck).ToString(),
+        ["port_sounds"] = IsOn(soundsCheck).ToString(),
+        ["manifest"] = IsOn(manifestCheck) ? "merge" : "none",
+        ["gmod"] = Typed(gmodBox),
         ["ffmpeg"] = "",
         ["vrf"] = ""
     };
 
-    private PortOptions Options() => new(prefixBox.Text.Trim(), namePrefixBox.Text.Trim(), eventPrefixBox.Text.Trim(), foldCheck.Checked);
+    private PortOptions Options() => new(Typed(prefixBox), Typed(namePrefixBox), Typed(eventPrefixBox), IsOn(foldCheck));
 
-    private SoundscapeEntry? Selected => list.CurrentRow?.Tag as SoundscapeEntry;
+    private SoundscapeEntry? Selected => (list.SelectedItem as SoundscapeRow)?.Entry;
 
     private async Task LoadSourceAsync()
     {
         var version = ++loadVersion;
-        var text = sourceBox.Text.Trim();
+        var text = Typed(sourceBox);
         StopPlayback();
         source = null;
         library = null;
@@ -371,7 +531,7 @@ internal sealed class SoundscapeWorkspace : UserControl
                 var game = GameSource.Open(text);
                 return (game, game.ReadLibrary());
             }, token);
-            if (version != loadVersion || IsDisposed) return;
+            if (version != loadVersion || disposed) return;
             source = opened;
             library = read;
             RefreshList();
@@ -380,7 +540,7 @@ internal sealed class SoundscapeWorkspace : UserControl
             var events = await Task.Run(() => opened.LoadEventsAsync(
                 () => ExternalTools.Locate(null, addon.Host.Settings, "tools.vrf", "Source2Viewer-CLI.exe", "decompile sound events"),
                 addon.Host.Processes, SoundscapePortTool.CacheDirectory(addon.Host), _ => { }, token), token);
-            if (version != loadVersion || IsDisposed) return;
+            if (version != loadVersion || disposed) return;
             table = events;
             status.Text = $"{read.Entries.Count} soundscapes and {events.Count} sound events. Tick the ones to port; select one to preview it.";
             if (read.Problems.Count > 0) status.Text += $" {read.Problems.Count} scripts could not be read.";
@@ -392,47 +552,51 @@ internal sealed class SoundscapeWorkspace : UserControl
         }
         catch (Exception exception)
         {
-            if (version == loadVersion && !IsDisposed) status.Text = exception.Message;
+            if (version == loadVersion && !disposed) status.Text = exception.Message;
         }
     }
 
     private void RefreshList()
     {
-        var filter = searchBox.Text.Trim();
+        var filter = Typed(searchBox);
         shown.Clear();
         if (library is not null)
             shown.AddRange(library.Entries.Where(entry => filter.Length == 0 || entry.Name.Contains(filter, StringComparison.OrdinalIgnoreCase) || entry.File.Contains(filter, StringComparison.OrdinalIgnoreCase)));
         filling = true;
-        list.Rows.Clear();
-        foreach (var entry in shown) list.Rows[list.Rows.Add(picked.Contains(entry.Name), entry.Name, entry.File, entry.Kind, entry.Events + entry.Rules + entry.Nested)].Tag = entry;
+        rows.Clear();
+        foreach (var entry in shown)
+            rows.Add(new(entry, picked, UpdatePortButton));
         filling = false;
         UpdatePortButton();
-        _ = RefreshPreviewAsync();
+        Run(RefreshPreviewAsync);
     }
 
-    private void Toggle(IEnumerable<int> rows)
+    private void Toggle(IEnumerable<SoundscapeRow> targets)
     {
-        foreach (var row in rows.Where(index => index >= 0 && index < list.Rows.Count).Select(index => list.Rows[index]).ToList())
-        {
-            if (row.Tag is not SoundscapeEntry entry) continue;
-            if (!picked.Remove(entry.Name)) picked.Add(entry.Name);
-            row.Cells[0].Value = picked.Contains(entry.Name);
-        }
-        UpdatePortButton();
+        foreach (var row in targets.ToList())
+            row.Picked = !row.Picked;
+    }
+
+    private void ListKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Space) return;
+        Toggle(list.SelectedItems?.OfType<SoundscapeRow>() ?? []);
+        e.Handled = true;
     }
 
     private void TickShown(bool tick)
     {
         if (!tick) picked.Clear();
         else picked.UnionWith(shown.Select(entry => entry.Name));
-        foreach (DataGridViewRow row in list.Rows) row.Cells[0].Value = row.Tag is SoundscapeEntry entry && picked.Contains(entry.Name);
+        foreach (var row in rows)
+            row.Refresh();
         UpdatePortButton();
     }
 
     private void UpdatePortButton()
     {
-        portButton.Text = picked.Count == 1 ? "Port 1 soundscape" : $"Port {picked.Count} soundscapes";
-        portButton.Enabled = picked.Count > 0 || eventsBox.Text.Trim().Length > 0;
+        portButton.Content = picked.Count == 1 ? "Port 1 soundscape" : $"Port {picked.Count} soundscapes";
+        portButton.IsEnabled = picked.Count > 0 || Typed(eventsBox).Length > 0;
     }
 
     private async Task OptionChangedAsync()
@@ -453,7 +617,7 @@ internal sealed class SoundscapeWorkspace : UserControl
         previewed = Selected;
         preview = null;
         rules = [];
-        rulesGrid.Rows.Clear();
+        ruleLines.Clear();
         if (library is not { } read || source is not { } game || Selected is not { } entry)
         {
             scriptBox.Text = "";
@@ -473,16 +637,21 @@ internal sealed class SoundscapeWorkspace : UserControl
                 var ported = new SoundscapePorter(read, events, options, game.HasSound).Port([entry.Name], []);
                 return (ported, PreviewRule.Flatten(ported.Script, options.NamePrefix + entry.Name));
             }, lifetime.Token);
-            if (version != previewVersion || IsDisposed) return;
+            if (version != previewVersion || disposed) return;
             preview = result;
             rules = flat;
-            scriptBox.Text = result.ScriptText.Replace("\n", "\r\n");
-            notesBox.Text = result.Warnings.Count == 0 ? "Nothing was left out or changed." : string.Join("\r\n", result.Warnings);
+            scriptBox.Text = result.ScriptText;
+            notesBox.Text = result.Warnings.Count == 0 ? "Nothing was left out or changed." : string.Join(Environment.NewLine, result.Warnings);
             foreach (var rule in flat)
             {
                 var sound = Path.GetFileName(rule.Waves[0]) + (rule.Waves.Count == 1 ? "" : $"  (+{rule.Waves.Count - 1} more)");
-                var row = rulesGrid.Rows[rulesGrid.Rows.Add(rule.Loop ? "Loop" : "Random", sound, Range(rule.VolumeLow, rule.VolumeHigh), rule.Loop ? "" : Range(rule.TimeLow, rule.TimeHigh) + " s", rule.Placement)];
-                row.Cells[1].ToolTipText = string.Join(Environment.NewLine, rule.Waves);
+                ruleLines.Add(new(
+                    rule.Loop ? "Loop" : "Random",
+                    sound,
+                    Range(rule.VolumeLow, rule.VolumeHigh),
+                    rule.Loop ? "" : Range(rule.TimeLow, rule.TimeHigh) + " s",
+                    rule.Placement,
+                    string.Join(Environment.NewLine, rule.Waves)));
             }
         }
         catch (OperationCanceledException)
@@ -491,7 +660,7 @@ internal sealed class SoundscapeWorkspace : UserControl
         }
         catch (Exception exception)
         {
-            if (version == previewVersion && !IsDisposed) notesBox.Text = exception.Message;
+            if (version == previewVersion && !disposed) notesBox.Text = exception.Message;
         }
     }
 
@@ -524,15 +693,16 @@ internal sealed class SoundscapeWorkspace : UserControl
 
     private async Task PlayRuleAsync()
     {
-        if (rulesGrid.CurrentRow is not { Index: >= 0 } row || row.Index >= rules.Count) return;
-        var rule = rules[row.Index];
+        var index = rulesList.SelectedIndex;
+        if (index < 0 || index >= rules.Count) return;
+        var rule = rules[index];
         var wave = rule.Waves[random.Next(rule.Waves.Count)];
         StopPlayback();
         var version = playVersion;
         try
         {
             var files = await PreviewFilesAsync([wave]);
-            if (version != playVersion || IsDisposed) return;
+            if (version != playVersion || disposed) return;
             playing.Text = files.TryGetValue(wave, out var file) && player.Play(file, rule.VolumeHigh, false) ? $"Playing {wave}" : "This sound is not in the source, so it cannot be played here.";
         }
         catch (OperationCanceledException)
@@ -555,7 +725,7 @@ internal sealed class SoundscapeWorkspace : UserControl
         try
         {
             var files = await PreviewFilesAsync(current.SelectMany(rule => rule.Waves));
-            if (version != playVersion || IsDisposed) return;
+            if (version != playVersion || disposed) return;
             var started = 0;
             foreach (var rule in current)
             {
@@ -567,7 +737,7 @@ internal sealed class SoundscapeWorkspace : UserControl
                     player.Play(files[available[0]], rule.VolumeHigh, true);
                     continue;
                 }
-                var schedule = new System.Windows.Forms.Timer { Interval = Delay(rule) };
+                var schedule = new DispatcherTimer { Interval = Delay(rule) };
                 schedule.Tick += (_, _) =>
                 {
                     schedule.Interval = Delay(rule);
@@ -588,22 +758,38 @@ internal sealed class SoundscapeWorkspace : UserControl
         }
     }
 
-    private int Delay(PreviewRule rule) => (int)Math.Clamp((rule.TimeLow + random.NextDouble() * (rule.TimeHigh - rule.TimeLow)) * 1000, 100, 600_000);
+    private TimeSpan Delay(PreviewRule rule) => TimeSpan.FromMilliseconds(Math.Clamp((rule.TimeLow + random.NextDouble() * (rule.TimeHigh - rule.TimeLow)) * 1000, 100, 600_000));
 
     private void StopPlayback()
     {
         playVersion++;
-        foreach (var schedule in schedules) schedule.Dispose();
+        foreach (var schedule in schedules)
+            schedule.Stop();
         schedules.Clear();
         player.StopAll();
         playing.Text = "";
+    }
+
+    private async Task BrowseSourceAsync()
+    {
+        var file = await KitDialogs.OpenFileAsync(this, "Soundscape source", null,
+            new FileFilter("Game pack (*_dir.vpk)", "*_dir.vpk"), new FileFilter("Soundscape script (*.txt)", "*.txt"));
+        if (file is not null)
+            sourceBox.Text = file.EndsWith(".vpk", StringComparison.OrdinalIgnoreCase) ? $"vpk:{file.Replace('\\', '/')}:scripts/" : file;
+    }
+
+    private async Task BrowseOutputAsync()
+    {
+        var folder = await KitDialogs.OpenFolderAsync(this, "Output folder");
+        if (folder is not null)
+            outputBox.Text = folder;
     }
 
     private async Task PortAsync()
     {
         try
         {
-            if (outputBox.Text.Trim().Length == 0) throw new InvalidDataException("Choose an output folder.");
+            if (Typed(outputBox).Length == 0) throw new InvalidDataException("Choose an output folder.");
             var names = library is not null && picked.Count == library.Entries.Count && picked.Count > 0 ? "*" : string.Join("\n", library?.Entries.Select(entry => entry.Name).Where(picked.Contains) ?? []);
             var arguments = Arguments(names);
             await addon.Settings.SetAsync("draft", Arguments(""));
@@ -612,21 +798,21 @@ internal sealed class SoundscapeWorkspace : UserControl
         }
         catch (Exception exception)
         {
-            KitStyle.ShowError(this, exception);
+            await KitDialogs.ShowErrorAsync(this, exception);
         }
     }
 
-    protected override void Dispose(bool disposing)
+    /// <summary>Stops playback and cancels pending work when the window closes.</summary>
+    public void Dispose()
     {
-        if (disposing)
-        {
-            lifetime.Cancel();
-            debounce.Dispose();
-            foreach (var schedule in schedules) schedule.Dispose();
-            schedules.Clear();
-            player.Dispose();
-            lifetime.Dispose();
-        }
-        base.Dispose(disposing);
+        if (disposed) return;
+        disposed = true;
+        lifetime.Cancel();
+        debounce.Stop();
+        foreach (var schedule in schedules)
+            schedule.Stop();
+        schedules.Clear();
+        player.Dispose();
+        lifetime.Dispose();
     }
 }

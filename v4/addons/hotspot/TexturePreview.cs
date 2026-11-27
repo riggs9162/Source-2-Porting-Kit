@@ -1,14 +1,17 @@
 using System.Buffers.Binary;
+using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 
 namespace PortingKit.Addons.Hotspot;
 
-/// <summary>Owns a bounded preview, retaining original dimensions for pixel-accurate editing.</summary>
-public sealed record TexturePreview(Bitmap Bitmap, int Width, int Height) : IDisposable
+/// <summary>A bounded preview's pixels, retaining the original dimensions for pixel-accurate editing.</summary>
+/// <param name="Pixels">Row-major 32-bit ARGB values, <paramref name="PixelWidth"/> by <paramref name="PixelHeight"/>, unpremultiplied.</param>
+/// <param name="Width">The texture's own width, which rectangle coordinates use.</param>
+/// <param name="Height">The texture's own height, which rectangle coordinates use.</param>
+public sealed record TexturePreview(int[] Pixels, int PixelWidth, int PixelHeight, int Width, int Height)
 {
     public const int MaxPreview = 2048;
-    public void Dispose() => Bitmap.Dispose();
 
     public static TexturePreview Load(string path, CancellationToken token = default)
     {
@@ -23,15 +26,11 @@ public sealed record TexturePreview(Bitmap Bitmap, int Width, int Height) : IDis
         using var source = Image.FromStream(stream, false, true);
         CheckSize(source.Width, source.Height);
         var scale = Math.Min(1, (double)MaxPreview / Math.Max(source.Width, source.Height));
-        var bitmap = new Bitmap(Math.Max(1, (int)(source.Width * scale)), Math.Max(1, (int)(source.Height * scale)), PixelFormat.Format32bppArgb);
-        try
-        {
-            using var graphics = Graphics.FromImage(bitmap);
+        using var bitmap = new Bitmap(Math.Max(1, (int)(source.Width * scale)), Math.Max(1, (int)(source.Height * scale)), PixelFormat.Format32bppArgb);
+        using (var graphics = Graphics.FromImage(bitmap))
             graphics.DrawImage(source, new Rectangle(0, 0, bitmap.Width, bitmap.Height));
-            token.ThrowIfCancellationRequested();
-            return new(bitmap, source.Width, source.Height);
-        }
-        catch { bitmap.Dispose(); throw; }
+        token.ThrowIfCancellationRequested();
+        return new(ReadPixels(bitmap), bitmap.Width, bitmap.Height, source.Width, source.Height);
     }
 
     /// <summary>Shows the material's colour while keeping the $basetexture size, because rectangles are pixels of the base.</summary>
@@ -41,13 +40,8 @@ public sealed record TexturePreview(Bitmap Bitmap, int Width, int Height) : IDis
         var colourPath = MaterialFiles.ColorTextureFor(material) ?? basePath;
         if (string.Equals(Path.GetFullPath(colourPath), Path.GetFullPath(basePath), StringComparison.OrdinalIgnoreCase)) return Load(basePath, token);
         var colour = Load(colourPath, token);
-        try
-        {
-            int width, height;
-            using (var size = Load(basePath, token)) (width, height) = (size.Width, size.Height);
-            return colour with { Width = width, Height = height };
-        }
-        catch { colour.Dispose(); throw; }
+        var size = Load(basePath, token);
+        return colour with { Width = size.Width, Height = size.Height };
     }
 
     private static void CheckSize(int width, int height)
@@ -164,7 +158,7 @@ public sealed record TexturePreview(Bitmap Bitmap, int Width, int Height) : IDis
                 else pixels[y * pw + x] = Uncompressed(data.AsSpan((sy * w + sx) * stride, stride), format);
             }
         }
-        return new(ToBitmap(pixels, pw, ph), originalW, originalH);
+        return new(pixels, pw, ph, originalW, originalH);
     }
 
     private static int Rgba(int r, int g, int b, int a = 255) => a << 24 | r << 16 | g << 8 | b;
@@ -232,19 +226,10 @@ public sealed record TexturePreview(Bitmap Bitmap, int Width, int Height) : IDis
                 pixels[y * ph / h * pw + x * pw / w] = value;
             }
         }
-        return new(ToBitmap(pixels, pw, ph), w, h);
+        return new(pixels, pw, ph, w, h);
     }
 
-    internal static Bitmap ToBitmap(int[] pixels, int width, int height)
-    {
-        var result = new Bitmap(width, height, PixelFormat.Format32bppArgb);
-        var bits = result.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
-        try { for (var y = 0; y < height; y++) Marshal.Copy(pixels, y * width, bits.Scan0 + y * bits.Stride, width); }
-        finally { result.UnlockBits(bits); }
-        return result;
-    }
-
-    internal static int[] Pixels(Bitmap bitmap)
+    private static int[] ReadPixels(Bitmap bitmap)
     {
         var result = new int[bitmap.Width * bitmap.Height];
         var bits = bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);

@@ -1,7 +1,9 @@
 using System.Globalization;
+using Avalonia.Media;
 
 namespace PortingKit.Desktop;
 
+/// <summary>The personal appearance choices, stored under the host's <c>appearance</c> setting.</summary>
 public sealed record AppearanceOptions(
     string Theme = "Graphite",
     string AccentColor = "",
@@ -13,9 +15,10 @@ public sealed record AppearanceOptions(
 {
     public static readonly string[] Themes = ["Graphite", "Blueprint", "Paper"];
     public static readonly string[] Densities = ["Comfortable", "Compact"];
-    public static readonly string[] Fonts = ["Segoe UI", "Tahoma", "Bahnschrift"];
+    public static readonly string[] Fonts = ["Segoe UI", "Bahnschrift", "Tahoma"];
     public static readonly int[] Scales = [100, 110, 125];
 
+    /// <summary>Replaces unknown or out-of-range values, so a hand-edited or agent-written setting cannot break the window.</summary>
     public AppearanceOptions Normalize() => this with
     {
         Theme = Themes.Contains(Theme) ? Theme : "Graphite",
@@ -26,17 +29,19 @@ public sealed record AppearanceOptions(
         WorkspaceName = string.IsNullOrWhiteSpace(WorkspaceName) ? "My workshop" : WorkspaceName.Trim()[..Math.Min(60, WorkspaceName.Trim().Length)]
     };
 
+    /// <summary>Reads a <c>#RRGGBB</c> color.</summary>
     public static bool TryColor(string? text, out Color color)
     {
-        color = Color.Empty;
+        color = default;
         if (text is not { Length: 7 } || text[0] != '#' ||
             !int.TryParse(text.AsSpan(1), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var rgb))
             return false;
-        color = Color.FromArgb((rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
+        color = Color.FromRgb((byte)((rgb >> 16) & 255), (byte)((rgb >> 8) & 255), (byte)(rgb & 255));
         return true;
     }
 }
 
+/// <summary>The resolved colors of one theme, with an accent adjusted until it reads against the surface.</summary>
 public sealed record ThemePalette(
     Color Background,
     Color Surface,
@@ -58,23 +63,24 @@ public sealed record ThemePalette(
         var palette = appearance.Theme switch
         {
             "Blueprint" => new ThemePalette(C("141E2A"), C("1B2938"), C("243549"), C("101924"),
-                C("35485F"), C("E8EFF6"), C("9BAFC4"), C("76CFE1"), Color.Empty, Color.Empty, C("8FCBA9"), C("EF9292"), true),
+                C("35485F"), C("E8EFF6"), C("9BAFC4"), C("76CFE1"), default, default, C("8FCBA9"), C("EF9292"), true),
             "Paper" => new ThemePalette(C("F3F0EA"), C("FCFAF6"), C("E8E3D9"), C("E7E2D8"),
-                C("C9C3B8"), C("252C31"), C("5D666A"), C("A44C23"), Color.Empty, Color.Empty, C("2D7055"), C("A93137"), false),
+                C("C9C3B8"), C("252C31"), C("5D666A"), C("A44C23"), default, default, C("2D7055"), C("A93137"), false),
             _ => new ThemePalette(C("202224"), C("282B2E"), C("32363A"), C("191C1E"),
-                C("42474C"), C("F0EDE7"), C("ACAFAF"), C("E7A16A"), Color.Empty, Color.Empty, C("A0C7A4"), C("E9948B"), true)
+                C("42474C"), C("F0EDE7"), C("ACAFAF"), C("E7A16A"), default, default, C("A0C7A4"), C("E9948B"), true)
         };
         var requested = AppearanceOptions.TryColor(appearance.AccentColor, out var custom) ? custom : palette.Accent;
         var accent = EnsureContrast(requested, palette.Surface, 3);
-        var onAccent = Contrast(accent, Color.Black) >= Contrast(accent, Color.White) ? Color.Black : Color.White;
+        var onAccent = Contrast(accent, Colors.Black) >= Contrast(accent, Colors.White) ? Colors.Black : Colors.White;
         return palette with { Accent = accent, OnAccent = onAccent, Selection = Blend(palette.Surface, accent, palette.IsDark ? 0.19 : 0.15) };
     }
 
-    public static Color Blend(Color first, Color second, double amount) => Color.FromArgb(
-        (int)Math.Round(first.R * (1 - amount) + second.R * amount),
-        (int)Math.Round(first.G * (1 - amount) + second.G * amount),
-        (int)Math.Round(first.B * (1 - amount) + second.B * amount));
+    public static Color Blend(Color first, Color second, double amount) => Color.FromRgb(
+        (byte)Math.Round(first.R * (1 - amount) + second.R * amount),
+        (byte)Math.Round(first.G * (1 - amount) + second.G * amount),
+        (byte)Math.Round(first.B * (1 - amount) + second.B * amount));
 
+    /// <summary>The WCAG contrast ratio of two colors.</summary>
     public static double Contrast(Color first, Color second)
     {
         var a = Luminance(first);
@@ -94,11 +100,11 @@ public sealed record ThemePalette(
 
     private static Color EnsureContrast(Color accent, Color background, double minimum)
     {
-        var target = Luminance(background) < 0.5 ? Color.White : Color.Black;
+        var target = Luminance(background) < 0.5 ? Colors.White : Colors.Black;
         for (var index = 0; index < 20 && Contrast(accent, background) < minimum; index++)
             accent = Blend(accent, target, 0.12);
         return accent;
     }
 
-    private static Color C(string hex) => ColorTranslator.FromHtml("#" + hex);
+    private static Color C(string hex) => Color.Parse("#" + hex);
 }

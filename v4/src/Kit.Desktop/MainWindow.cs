@@ -1,250 +1,235 @@
 using System.Diagnostics;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
 using PortingKit.Core;
 using PortingKit.Core.Automation;
 
 namespace PortingKit.Desktop;
 
-internal sealed class MainWindow : Form
+/// <summary>A page that wants to refresh what it shows each time it is opened.</summary>
+internal interface IShownPage
 {
+    void Shown();
+}
+
+/// <summary>The workbench: a navigation rail, the open page, and an activity bar that follows running jobs.</summary>
+internal sealed class MainWindow : Window
+{
+    private static readonly string[] CategoryOrder = ["Materials", "Models", "Sounds"];
+
     private readonly KitHost host;
-    private readonly NavigationTree navigation = new();
-    private readonly Panel sidebar = new() { Dock = DockStyle.Fill };
-    private readonly Panel content = new() { Dock = DockStyle.Fill };
-    private readonly Panel toolbar = new() { Dock = DockStyle.Top, Height = 76, Padding = new(24, 17, 20, 0) };
-    private readonly Label breadcrumb = new() { Dock = DockStyle.Fill, AutoEllipsis = true, TextAlign = ContentAlignment.MiddleLeft };
-    private readonly Label status = new() { Dock = DockStyle.Bottom, Height = 32, Padding = new(24, 7, 16, 0) };
-    private readonly Label edition = new() { Text = "V4  /  LOCAL WORKSPACE", Dock = DockStyle.Bottom, Height = 44, Padding = new(20, 12, 0, 0) };
-    private readonly TableLayoutPanel shell = new() { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
-    private readonly System.Windows.Forms.Timer timer = new() { Interval = 1000 };
-    private readonly Dictionary<string, TreeNode> nodes = [];
-    private Control? activePage;
-    private bool closing;
-    private bool readyToClose;
+    private readonly Dictionary<string, NavEntry> entries = [];
+    private readonly Dictionary<string, Control> pages = [];
+    private readonly ContentControl content = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
+    private readonly StackPanel navigation = new() { Spacing = 1 };
+    private readonly ActivityBar activity;
+    private readonly TextBlock jobsBadge = Kit.Mono("", KitKeys.SizeSmall, KitKeys.Accent);
+    private readonly TextBlock footer = Kit.Mono("V4");
+    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private readonly IDisposable agentSettings;
+    private string? current;
+    private bool readyToClose;
+    private bool closing;
+    private int ticks;
 
     public MainWindow(KitHost host)
     {
         this.host = host;
+        Title = AppIdentity.Name + "  |  " + AppIdentity.Purpose;
+        Icon = AppIdentity.CreateIcon();
+        MinWidth = 1000;
+        MinHeight = 680;
+        Width = 1400;
+        Height = 900;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
         agentSettings = host.Events.Subscribe<AgentSettingsChanged>((change, _) =>
         {
-            if (change.AddonId is null && change.Key == "appearance" && IsHandleCreated && !IsDisposed)
-                BeginInvoke(() => { if (!IsDisposed) KitStyle.Configure(host.Settings.Get("appearance", new AppearanceOptions())); });
+            if (change.AddonId is null && change.Key == "appearance")
+                Dispatcher.UIThread.Post(() => Kit.Configure(host.Settings.Get("appearance", new AppearanceOptions())));
             return ValueTask.CompletedTask;
         });
-        KitStyle.Configure(host.Settings.Get("appearance", new AppearanceOptions()));
-        Text = AppIdentity.Name + "  |  " + AppIdentity.Purpose;
-        AutoScaleMode = AutoScaleMode.Dpi;
-        MinimumSize = new(1000, 700);
-        Size = new(1380, 920);
-        StartPosition = FormStartPosition.CenterScreen;
-        Icon = AppIdentity.CreateIcon();
-        shell.ColumnStyles.Add(new(SizeType.Absolute, 252));
-        shell.ColumnStyles.Add(new(SizeType.Percent, 100));
-        sidebar.Controls.Add(navigation);
-        sidebar.Controls.Add(edition);
-        sidebar.Controls.Add(new BrandPanel());
-        var workspace = new Panel { Dock = DockStyle.Fill };
-        workspace.Controls.Add(content);
-        workspace.Controls.Add(status);
-        workspace.Controls.Add(toolbar);
-        shell.Controls.Add(sidebar, 0, 0);
-        shell.Controls.Add(workspace, 1, 0);
-        Controls.Add(shell);
-        var commandLayout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
-        commandLayout.ColumnStyles.Add(new(SizeType.Percent, 100));
-        commandLayout.ColumnStyles.Add(new(SizeType.AutoSize));
-        var commands = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false };
-        commands.Controls.Add(KitStyle.Button("New workspace", async (_, _) => await PickWorkspaceAsync(true)));
-        commands.Controls.Add(KitStyle.Button("Open workspace", async (_, _) => await PickWorkspaceAsync(false)));
-        commands.Controls.Add(KitStyle.Button("Appearance", (_, _) => SelectPage("appearance")));
-        commandLayout.Controls.Add(breadcrumb);
-        commandLayout.Controls.Add(commands);
-        toolbar.Controls.Add(commandLayout);
-        AddNavigation("overview", "Workshop", CreateOverview);
-        AddNavigation("jobs", "Jobs & outputs", () => new JobsPage(host));
-        var categories = new Dictionary<string, TreeNode>();
-        TreeNode Category(string name)
-        {
-            if (!categories.TryGetValue(name, out var node))
-            {
-                node = navigation.Nodes.Add(name.ToUpperInvariant());
-                categories.Add(name, node);
-            }
-            return node;
-        }
-        foreach (var name in new[] { "Materials", "Models", "Sounds" })
-            Category(name);
-        foreach (var page in host.Contributions.GetAll<IDesktopPage>().OrderBy(page => page.Value.Name))
-            AddNavigation(page.Id, page.Value.Name, () => page.Value.Create(new(host, SelectPage)), Category(page.Value.Category));
-        foreach (var tool in host.Contributions.GetAll<ITool>().Where(tool => tool.Value.Definition.ShowInDesktop)
-            .OrderBy(tool => tool.Value.Definition.Category).ThenBy(tool => tool.Value.Definition.Name))
-            AddNavigation(tool.Id, tool.Value.Definition.Name, () => new ToolPage(host, tool, () => SelectPage("jobs")),
-                Category(tool.Value.Definition.Category));
-        var application = Category("Application");
-        AddNavigation("addons", "Add-ons", () => new AddonsPage(host), application);
-        AddNavigation("appearance", "Appearance", () => new AppearancePage(host), application);
-        AddNavigation("settings", "Settings", () => new SettingsPage(host), application);
-        navigation.AfterSelect += (_, e) =>
-        {
-            if (e.Node?.Tag is Func<Control> create)
-            {
-                breadcrumb.Text = (e.Node.Parent?.Text ?? "WORKSPACE") + "  /  " + e.Node.Text;
-                ShowPage(create);
-            }
-        };
-        navigation.BeforeCollapse += (_, e) => e.Cancel = true;
-        navigation.ExpandAll();
-        KitStyle.AppearanceChanged += AppearanceChanged;
-        ApplyAppearance();
-        timer.Tick += (_, _) => RefreshStatus();
+        Kit.AppearanceChanged += AppearanceChanged;
+        activity = new ActivityBar(host, ShowJob);
+        Register();
+        BuildNavigation();
+        var shell = new Grid { ColumnDefinitions = new ColumnDefinitions("236,*") };
+        shell.Children.Add(Rail());
+        var workspace = new DockPanel();
+        DockPanel.SetDock(activity, Dock.Bottom);
+        workspace.Children.Add(activity);
+        workspace.Children.Add(content);
+        Grid.SetColumn(workspace, 1);
+        shell.Children.Add(workspace);
+        Content = shell;
+        timer.Tick += (_, _) => Tick();
         timer.Start();
-        FormClosing += OnClosing;
-        FormClosed += (_, _) =>
-        {
-            timer.Dispose();
-            agentSettings.Dispose();
-            KitStyle.AppearanceChanged -= AppearanceChanged;
-        };
-        Shown += (_, _) =>
+        Closing += OnClosing;
+        Opened += (_, _) =>
         {
             NativeChrome.Apply(this);
-            SelectPage("overview");
+            Open("home");
         };
+        Tick();
     }
 
-    private Control CreateOverview() => new OverviewPage(host, SelectPage, PickWorkspaceAsync, OpenWorkspaceAsync);
+    private sealed record NavEntry(string Id, string Name, string Group, Func<Control> Create)
+    {
+        public Button? Button { get; set; }
+    }
+
+    private void Register()
+    {
+        var context = new DesktopContext(host, Open);
+        Add("home", "Home", "", () => new HomePage(host, Open, ShowJob));
+        foreach (var page in host.Contributions.GetAll<IDesktopPage>())
+            Add(page.Id, page.Value.Name, page.Value.Category, () => page.Value.Create(context));
+        foreach (var tool in host.Contributions.GetAll<ITool>().Where(tool => tool.Value.Definition.ShowInDesktop))
+            Add(tool.Id, tool.Value.Definition.Name, tool.Value.Definition.Category, () => new ToolPage(host, tool, ShowJob));
+        Add("jobs", "Jobs", "Application", () => new JobsPage(host, OpenWith));
+        Add("addons", "Add-ons", "Application", () => new AddonsPage(host));
+        Add("settings", "Settings", "Application", () => new SettingsPage(host));
+        void Add(string id, string name, string group, Func<Control> create) => entries[id] = new(id, name, group, create);
+    }
+
+    private void BuildNavigation()
+    {
+        var groups = entries.Values.Where(entry => entry.Group is not ("" or "Application")).Select(entry => entry.Group).Distinct()
+            .OrderBy(group => Array.IndexOf(CategoryOrder, group) is var index && index < 0 ? int.MaxValue : index).ThenBy(group => group);
+        AddButton(entries["home"]);
+        foreach (var group in groups)
+        {
+            navigation.Children.Add(GroupLabel(group));
+            foreach (var entry in entries.Values.Where(entry => entry.Group == group).OrderBy(entry => entry.Name))
+                AddButton(entry);
+        }
+        navigation.Children.Add(GroupLabel("Application"));
+        foreach (var id in new[] { "jobs", "addons", "settings" })
+            AddButton(entries[id]);
+    }
+
+    private static TextBlock GroupLabel(string text)
+    {
+        var label = Kit.Caption(text);
+        label.Margin = new Thickness(20, 20, 0, 6);
+        return label;
+    }
+
+    private void AddButton(NavEntry entry)
+    {
+        var label = new TextBlock { Text = entry.Name, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        Control body = label;
+        if (entry.Id == "jobs")
+        {
+            var row = new DockPanel();
+            DockPanel.SetDock(jobsBadge, Dock.Right);
+            jobsBadge.VerticalAlignment = VerticalAlignment.Center;
+            row.Children.Add(jobsBadge);
+            row.Children.Add(label);
+            body = row;
+        }
+        var button = new Button { Content = body };
+        button.Classes.Add("nav");
+        ToolTip.SetTip(button, entry.Group.Length == 0 ? null : entry.Group + " / " + entry.Name);
+        button.Click += (_, _) => Open(entry.Id);
+        entry.Button = button;
+        navigation.Children.Add(button);
+    }
+
+    private Control Rail()
+    {
+        var mark = new BrandMark { Width = 40, Height = 40, VerticalAlignment = VerticalAlignment.Center };
+        var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = -2 };
+        words.Children.Add(Kit.Text("SOURCE", KitKeys.SizeSmall, KitKeys.Muted, FontWeight.Bold));
+        words.Children.Add(Kit.Text("BACKPORT", KitKeys.SizeLarge, weight: FontWeight.Bold));
+        var brand = new StackPanel { Spacing = 10, Margin = new Thickness(20, 24, 20, 14) };
+        brand.Children.Add(Kit.Row(mark, words));
+        brand.Children.Add(Kit.Mono(AppIdentity.Purpose, KitKeys.SizeSmall, KitKeys.Accent));
+        var rail = new DockPanel();
+        DockPanel.SetDock(brand, Dock.Top);
+        rail.Children.Add(brand);
+        footer.Margin = new Thickness(20, 10, 20, 14);
+        DockPanel.SetDock(footer, Dock.Bottom);
+        rail.Children.Add(footer);
+        rail.Children.Add(new ScrollViewer { Content = navigation, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
+        return new Border { Child = rail, BorderThickness = new Thickness(0, 0, 1, 0) }
+            .Bind(Border.BackgroundProperty, KitKeys.Sidebar).Bind(Border.BorderBrushProperty, KitKeys.Border);
+    }
+
+    /// <summary>Opens a page by id, creating it the first time.</summary>
+    public void Open(string id)
+    {
+        if (!entries.TryGetValue(id, out var entry))
+        {
+            _ = KitDialogs.ShowAsync(this, AppIdentity.Name, "This page is not available. Check its add-on under Add-ons.");
+            return;
+        }
+        if (!pages.TryGetValue(id, out var page))
+        {
+            try
+            {
+                page = entry.Create();
+            }
+            catch (Exception exception)
+            {
+                host.Log.Write(LogLevel.Error, "desktop", exception.ToString());
+                page = new Border { Padding = new Thickness(32), Child = Kit.Text(entry.Name + " could not open: " + exception.Message, brush: KitKeys.Error) };
+            }
+            pages[id] = page;
+        }
+        if (current is not null && entries.TryGetValue(current, out var previous))
+            previous.Button?.Classes.Remove("selected");
+        entry.Button?.Classes.Add("selected");
+        current = id;
+        content.Content = page;
+        if (page is IShownPage shown)
+            shown.Shown();
+    }
+
+    private void ShowJob(Guid id)
+    {
+        Open("jobs");
+        if (pages.GetValueOrDefault("jobs") is JobsPage jobs)
+            jobs.Select(id);
+    }
+
+    /// <summary>Opens a tool with the arguments of an earlier job, ready to edit and run again.</summary>
+    private void OpenWith(string toolId, IReadOnlyDictionary<string, string> arguments)
+    {
+        Open(toolId);
+        if (pages.GetValueOrDefault(toolId) is ToolPage tool)
+            tool.Fill(arguments);
+    }
+
+    private void Tick()
+    {
+        var jobs = host.Jobs.Snapshot();
+        var active = jobs.Count(job => JobQueue.IsActive(job.Status));
+        jobsBadge.Text = active == 0 ? "" : active.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        activity.Refresh(jobs);
+        if (ticks++ % 4 != 0)
+            return;
+        var text = "V4";
+        if (Kit.Appearance.ShowMemory)
+        {
+            using var process = Process.GetCurrentProcess();
+            text += $"  /  {process.WorkingSet64 / 1048576.0:N0} MB";
+        }
+        if (host.Workspaces.Current is { } workspace)
+            text += "  /  " + workspace.Name;
+        footer.Text = text;
+    }
 
     private void AppearanceChanged(object? sender, EventArgs e)
     {
-        ApplyAppearance();
-        var previous = Icon;
         Icon = AppIdentity.CreateIcon();
-        previous?.Dispose();
+        NativeChrome.Apply(this);
     }
 
-    private void ApplyAppearance()
-    {
-        SuspendLayout();
-        try
-        {
-            KitStyle.Apply(this);
-            sidebar.BackColor = navigation.BackColor = edition.BackColor = KitStyle.Palette.Sidebar;
-            navigation.ItemHeight = KitStyle.Scale(KitStyle.Appearance.Density == "Compact" ? 31 : 38);
-            navigation.ForeColor = KitStyle.Text;
-            edition.ForeColor = KitStyle.Muted;
-            edition.Font = KitStyle.Font(8, mono: true);
-            toolbar.BackColor = KitStyle.Surface;
-            SetToolbarSurface(toolbar);
-            breadcrumb.Font = KitStyle.Font(9, true);
-            breadcrumb.ForeColor = KitStyle.Muted;
-            status.BackColor = KitStyle.Surface;
-            status.ForeColor = KitStyle.Muted;
-            status.Font = KitStyle.Font(8.5F);
-            shell.ColumnStyles[0].Width = KitStyle.Scale(252);
-            NativeChrome.Apply(this);
-            RefreshStatus();
-        }
-        finally
-        {
-            ResumeLayout(true);
-        }
-    }
-
-    private static void SetToolbarSurface(Control parent)
-    {
-        parent.BackColor = KitStyle.Surface;
-        foreach (Control child in parent.Controls)
-            SetToolbarSurface(child);
-    }
-
-    private void AddNavigation(string id, string name, Func<Control> create, TreeNode? parent = null)
-    {
-        var node = new TreeNode(name) { Tag = create };
-        (parent?.Nodes ?? navigation.Nodes).Add(node);
-        nodes[id] = node;
-    }
-
-    private void SelectPage(string id)
-    {
-        if (nodes.TryGetValue(id, out var node))
-        {
-            if (navigation.SelectedNode == node && node.Tag is Func<Control> create)
-                ShowPage(create);
-            else
-                navigation.SelectedNode = node;
-        }
-        else
-            MessageBox.Show(this, "This tool is not available. Check its add-on in Add-ons.", AppIdentity.Name);
-    }
-
-    private void ShowPage(Func<Control> create)
-    {
-        content.SuspendLayout();
-        try
-        {
-            content.Controls.Clear();
-            activePage?.Dispose();
-            activePage = null;
-            activePage = create();
-            activePage.Dock = DockStyle.Fill;
-            content.Controls.Add(activePage);
-            KitStyle.Apply(activePage);
-        }
-        catch (Exception exception)
-        {
-            host.Log.Write(LogLevel.Error, "desktop", exception.ToString());
-            content.Controls.Add(new Label { Text = exception.Message, Dock = DockStyle.Fill, Padding = new(24), ForeColor = KitStyle.Text });
-        }
-        finally
-        {
-            content.ResumeLayout();
-        }
-    }
-
-    private async Task PickWorkspaceAsync(bool create)
-    {
-        using var dialog = new FolderBrowserDialog { Description = create ? "Choose a project folder for the new workspace" : "Choose an existing V4 workspace" };
-        if (dialog.ShowDialog(this) != DialogResult.OK)
-            return;
-        try
-        {
-            if (create)
-                await host.Workspaces.CreateAsync(dialog.SelectedPath);
-            else
-                await host.Workspaces.OpenAsync(dialog.SelectedPath);
-            RefreshStatus();
-            if (activePage is OverviewPage)
-                SelectPage("overview");
-        }
-        catch (Exception exception)
-        {
-            KitStyle.ShowError(this, exception);
-        }
-    }
-
-    private async Task OpenWorkspaceAsync(string path)
-    {
-        try
-        {
-            await host.Workspaces.OpenAsync(path);
-            RefreshStatus();
-            SelectPage("overview");
-        }
-        catch (Exception exception)
-        {
-            KitStyle.ShowError(this, exception);
-        }
-    }
-
-    private void RefreshStatus()
-    {
-        using var process = Process.GetCurrentProcess();
-        var active = host.Jobs.Snapshot().Count(job => JobQueue.IsActive(job.Status));
-        var memory = KitStyle.Appearance.ShowMemory ? $"    /    {process.WorkingSet64 / 1048576.0:N0} MB RAM" : "";
-        status.Text = $"{host.Workspaces.Current?.Name ?? "No project open"}    /    {active} active jobs{memory}    /    {AppIdentity.Purpose}";
-    }
-
-    private async void OnClosing(object? sender, FormClosingEventArgs e)
+    private async void OnClosing(object? sender, WindowClosingEventArgs e)
     {
         if (readyToClose)
             return;
@@ -252,47 +237,100 @@ internal sealed class MainWindow : Form
         if (closing)
             return;
         closing = true;
-        Enabled = false;
-        timer.Stop();
-        activePage?.Dispose();
-        activePage = null;
         try
         {
+            var active = host.Jobs.Snapshot().Count(job => JobQueue.IsActive(job.Status));
+            if (active > 0 && !await KitDialogs.ConfirmAsync(this, "Close Source Backport",
+                    $"{active} {(active == 1 ? "job is" : "jobs are")} still running. Closing stops {(active == 1 ? "it" : "them")}; a model port resumes from its last finished stage when run again.",
+                    "Close anyway", "Keep working"))
+            {
+                closing = false;
+                return;
+            }
+            IsEnabled = false;
+            timer.Stop();
             await host.Queue.DisposeAsync();
+            foreach (var page in pages.Values.OfType<IDisposable>())
+                page.Dispose();
+            agentSettings.Dispose();
+            Kit.AppearanceChanged -= AppearanceChanged;
             readyToClose = true;
             Close();
         }
         catch (Exception exception)
         {
             closing = false;
-            Enabled = true;
+            IsEnabled = true;
             timer.Start();
-            KitStyle.ShowError(this, exception);
+            await KitDialogs.ShowErrorAsync(this, exception);
         }
     }
 }
 
-internal static class DesktopActions
+/// <summary>A strip under every page that shows the running job, or the last finished one.</summary>
+internal sealed class ActivityBar : Border
 {
-    public static void Reveal(string path)
+    private readonly IReadOnlyDictionary<string, ToolDefinition> tools;
+    private readonly StatusBadge badge = new();
+    private readonly TextBlock title = Kit.Text("", weight: FontWeight.SemiBold);
+    private readonly TextBlock detail = Kit.Muted("");
+    private readonly TextBlock queue = Kit.Mono("");
+    private readonly ProgressLine progress = new() { VerticalAlignment = VerticalAlignment.Bottom };
+    private readonly Button open;
+    private Guid? shown;
+
+    public ActivityBar(KitHost host, Action<Guid> showJob)
     {
-        var directory = Directory.Exists(path) ? path : Path.GetDirectoryName(path);
-        if (directory is null || !Directory.Exists(directory))
-            return;
-        var start = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
-        start.ArgumentList.Add(directory);
-        Process.Start(start)?.Dispose();
+        tools = host.Contributions.GetAll<ITool>().ToDictionary(tool => tool.Id, tool => tool.Value.Definition);
+        BorderThickness = new Thickness(0, 1, 0, 0);
+        this.Bind(BackgroundProperty, KitKeys.Surface).Bind(BorderBrushProperty, KitKeys.Border);
+        title.TextWrapping = TextWrapping.NoWrap;
+        detail.TextWrapping = TextWrapping.NoWrap;
+        detail.TextTrimming = TextTrimming.CharacterEllipsis;
+        open = Kit.Button("Show job", () => { if (shown is { } id) showJob(id); });
+        open.Classes.Add("link");
+        var row = new DockPanel { Margin = new Thickness(20, 0, 12, 0), Height = 40 };
+        foreach (var right in new Control[] { open, queue })
+        {
+            right.VerticalAlignment = VerticalAlignment.Center;
+            right.Margin = new Thickness(12, 0, 0, 0);
+            DockPanel.SetDock(right, Dock.Right);
+            row.Children.Add(right);
+        }
+        var left = Kit.Row(badge, title, detail);
+        left.Spacing = 12;
+        left.VerticalAlignment = VerticalAlignment.Center;
+        title.VerticalAlignment = detail.VerticalAlignment = VerticalAlignment.Center;
+        row.Children.Add(left);
+        var stack = new Grid();
+        stack.Children.Add(row);
+        stack.Children.Add(progress);
+        Child = stack;
+        PointerPressed += (_, _) => { if (shown is { } id) showJob(id); };
     }
 
-    /// <summary>Opens a folder, or its parent with the file selected. Returns false when the path is gone.</summary>
-    public static bool Show(string path)
+    public void Refresh(IReadOnlyList<JobSnapshot> jobs)
     {
-        if (Directory.Exists(path))
-            Reveal(path);
-        else if (File.Exists(path))
-            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = false })?.Dispose();
-        else
-            return false;
-        return true;
+        var running = jobs.Where(job => JobQueue.IsActive(job.Status)).OrderBy(job => job.Status == JobStatus.Queued).ThenBy(job => job.Created).ToArray();
+        var job = running.FirstOrDefault() ?? jobs.Where(job => job.Finished is not null).MaxBy(job => job.Finished);
+        IsVisible = job is not null;
+        if (job is null)
+        {
+            shown = null;
+            return;
+        }
+        shown = job.Id;
+        var active = JobQueue.IsActive(job.Status);
+        badge.Show(job.Status);
+        var subject = JobText.Subject(job, tools);
+        title.Text = job.Name + (subject is null ? "" : "  ·  " + subject);
+        var message = job.Error ?? job.Result?.Summary ?? job.Progress.Message;
+        if (active && job.Progress.Fraction is { } fraction)
+            message = $"{fraction:P0}  {message}";
+        detail.Text = active ? message.ReplaceLineEndings(" ") : $"{JobText.When(job.Finished ?? job.Created)}  ·  {message.ReplaceLineEndings(" ")}";
+        var waiting = running.Count(item => item.Status == JobStatus.Queued);
+        queue.Text = running.Length > 1 ? $"{running.Length - waiting} running, {waiting} queued" : "";
+        progress.IsVisible = active;
+        progress.Fraction = job.Progress.Fraction;
     }
 }

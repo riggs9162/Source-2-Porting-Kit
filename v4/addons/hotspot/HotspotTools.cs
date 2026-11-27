@@ -37,7 +37,7 @@ public sealed class HotspotTool(string operation) : ITool
             var material = Path.GetFullPath(args.Text("material"));
             var rect = Path.GetFullPath(args.Text("rect"));
             var texture = MaterialFiles.TextureFor(material) ?? throw new InvalidDataException("The VMT's base texture could not be resolved.");
-            using var preview = TexturePreview.Load(texture, token);
+            var preview = TexturePreview.Load(texture, token);
             var sheet = HotspotFormats.Read(rect, preview.Width, preview.Height);
             if (sheet.SourceFormat != "hammerpp" || Path.GetExtension(rect).Equals(".json", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("VMT rectangle maps require the Hammer++ .rect format.");
@@ -61,9 +61,9 @@ public sealed class HotspotTool(string operation) : ITool
         else if (operation == "detect")
         {
             context.Report(null, "Decoding a bounded texture preview");
-            using var preview = TexturePreview.Load(args.Text("texture"), token);
+            var preview = TexturePreview.Load(args.Text("texture"), token);
             doc = new(preview.Width, preview.Height, RegionDetection.Detect(preview, args.Integer("minimum"), args.Integer("snap"), token));
-            context.Log($"Detection uses {preview.Bitmap.Width}x{preview.Bitmap.Height} preview pixels; output coordinates use {doc.Width}x{doc.Height}.");
+            context.Log($"Detection uses {preview.PixelWidth}x{preview.PixelHeight} preview pixels; output coordinates use {doc.Width}x{doc.Height}.");
         }
         else doc = HotspotFormats.Read(args.Text("input"), args.Integer("width"), args.Integer("height"));
         if (operation == "convert" && args.Boolean("repair_scale"))

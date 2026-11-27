@@ -1,31 +1,31 @@
 using System.Runtime.InteropServices;
+using Avalonia.Controls;
+using Avalonia.Media;
 
 namespace PortingKit.Desktop;
 
-internal static class NativeChrome
+/// <summary>Colors the native Windows title bar to match the palette.</summary>
+internal static partial class NativeChrome
 {
-    public static void Apply(Form form)
+    private const int DarkMode = 20;
+    private const int CaptionColor = 35;
+    private const int TextColor = 36;
+
+    public static void Apply(Window window)
     {
-        if (!form.IsHandleCreated)
+        if (window.TryGetPlatformHandle()?.Handle is not { } handle || handle == 0)
             return;
-        var dark = KitStyle.Palette.IsDark ? 1 : 0;
-        DwmSetWindowAttribute(form.Handle, 20, ref dark, sizeof(int));
-        var caption = ColorTranslator.ToWin32(KitStyle.Palette.Sidebar);
-        DwmSetWindowAttribute(form.Handle, 35, ref caption, sizeof(int));
-        var text = ColorTranslator.ToWin32(KitStyle.Text);
-        DwmSetWindowAttribute(form.Handle, 36, ref text, sizeof(int));
+        var p = Kit.Palette;
+        var dark = p.IsDark ? 1 : 0;
+        DwmSetWindowAttribute(handle, DarkMode, ref dark, sizeof(int));
+        var caption = ColorRef(p.Sidebar);
+        DwmSetWindowAttribute(handle, CaptionColor, ref caption, sizeof(int));
+        var text = ColorRef(p.Text);
+        DwmSetWindowAttribute(handle, TextColor, ref text, sizeof(int));
     }
 
-    /// <summary>Matches a control's native scrollbars to the active theme.</summary>
-    public static void ThemeScrollbars(Control control)
-    {
-        if (control.IsHandleCreated)
-            SetWindowTheme(control.Handle, KitStyle.Palette.IsDark ? "DarkMode_Explorer" : "Explorer", null);
-    }
+    private static int ColorRef(Color color) => color.R | color.G << 8 | color.B << 16;
 
-    [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
-    private static extern int SetWindowTheme(nint window, string application, string? identifiers);
-
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(nint window, int attribute, ref int value, int size);
+    [LibraryImport("dwmapi.dll")]
+    private static partial int DwmSetWindowAttribute(nint window, int attribute, ref int value, int size);
 }

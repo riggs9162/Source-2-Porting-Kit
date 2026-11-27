@@ -1,11 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
-    <UseWindowsForms>true</UseWindowsForms>
     <AssemblyName>Kit.Addons.Hotspot</AssemblyName>
     <EnableDynamicLoading>true</EnableDynamicLoading>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.3.9" ExcludeAssets="runtime" />
+    <PackageReference Include="System.Drawing.Common" Version="10.0.0" />
     <ProjectReference Include="../../src/Kit.Contracts/Kit.Contracts.csproj" Private="false" />
     <ProjectReference Include="../../src/Kit.DesktopSdk/Kit.DesktopSdk.csproj" Private="false" />
   </ItemGroup>
