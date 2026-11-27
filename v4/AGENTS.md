@@ -20,3 +20,32 @@ Add processing features as add-on-owned `ITool` contributions with parameter
 schemas; discovery automatically exposes them through both agent interfaces.
 
 Keep validation harnesses and fixtures in ignored `tests/`. Do not commit them.
+
+## Port authentically
+
+Every port must look and behave as close to the Source 2 original as Source 1
+allows. This is the standing default, not something to be asked for each time.
+
+- Read the source material's real values. Decompile the `.vmat` and carry over
+  every authored flag and parameter that has a Source 1 equivalent, using the
+  authored number, never a generic default (alpha-test thresholds, two-sided
+  rendering, tint, self-illumination, wrap lighting, wind sway and so on).
+- When Source 1 has no exact equivalent, approximate from the authored values
+  and say so in the material report. Never drop a parameter silently.
+- When the kit cannot translate something yet, fix the kit rather than
+  hand-editing its output, so the next port gets it for free.
+- Check engine support before relying on a parameter: grep the game's shader
+  DLL for the parameter name, and read the Valve Developer Community page.
+- Verify in game, not only in files: spawn the result and look at it.
+
+## Default port settings
+
+Use these unless the user says otherwise.
+
+- Half-Life: Alyx assets go to `S:\Garry's Mod Addons\Half-Life Alyx Mounts`
+  under the `riggs9162/hlvr` namespace. S: is a failing drive: keep the project
+  on A:, and copy only finished `models/` and `materials/` there, serially and
+  without overwriting existing files.
+- Model ports: `resolution` half, `static_variant` on, `static_resolution`
+  quarter. The static variant keeps baked normal detail and ships no `$bumpmap`,
+  which would break a prop_static's baked lighting.
