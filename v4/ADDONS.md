@@ -131,10 +131,13 @@ must not silently launch dozens of converters.
 
 ## Custom desktop pages
 
-Use `Kit.DesktopSdk` only when the tool needs a custom workspace. Set the project
-target to `net10.0-windows` and `UseWindowsForms` to true. Reference the contracts
-and desktop SDK with `Private="false"` and set `EnableDynamicLoading` to true.
-The included Hotspot editor is a complete example.
+Use `Kit.DesktopSdk` only when the tool needs a custom workspace; every `ITool`
+already gets a generated form. Set the project target to `net10.0-windows`,
+reference the contracts and desktop SDK with `Private="false"`, add
+`<PackageReference Include="Avalonia" Version="11.3.9" ExcludeAssets="runtime" />`,
+and set `EnableDynamicLoading` to true. The host always supplies its own Avalonia
+assemblies, so an add-on page runs on the window's UI framework. The included
+Hotspot editor and Soundscape port pages are complete examples.
 
 Implement `IDesktopPage` and register it through the same context:
 
@@ -142,28 +145,36 @@ Implement `IDesktopPage` and register it through the same context:
 context.Register<IDesktopPage>("editor", new SoundscapePage());
 ```
 
-The host calls `Create(DesktopContext)` on the UI thread only when selected. The
-returned Control is disposed when navigating away. A page must cancel pending
-loads, dispose subscriptions, release cache leases, audio players, GPU objects,
-and preview sessions during disposal. An edit session that should survive page
-navigation belongs in add-on-owned state, not an undisposed hidden Control.
+The host calls `Create(DesktopContext)` on the UI thread the first time the page
+is opened and keeps the returned `Avalonia.Controls.Control` while the window is
+open, so switching pages never loses work in progress. A control that implements
+`IDisposable` is disposed when the window closes; cancel pending loads and release
+subscriptions, cache leases, audio players, and preview resources there. An edit
+session that should survive a restart belongs in add-on-owned state.
+`DesktopContext.OpenTool` opens another page by id, such as `jobs`.
 
 Keep processing in UI-independent classes inside the same add-on folder. Opening
 a page must not decode an entire archive. Use providers, small asset references,
 paged metadata, asynchronous loading, and explicit resource ownership.
 
-Use `KitStyle.Label`, `KitStyle.Button`, `KitStyle.PrimaryButton`, and
-`KitStyle.Grid` for native controls. The host applies the active theme to each
-page and updates an open page after appearance changes. `KitStyle.Palette`
-provides semantic colors for custom drawing. `KitStyle.Font` returns cached fonts;
-do not dispose fonts borrowed from it. `StyledLabel` preserves the intended type
-size and supports Normal, Muted, and Accent tones. `KitStyle.RowHeight` and
-`ControlHeight` expose density/text-size metrics.
+Build pages from the shared pieces in `Kit`: `Heading`, `Subheading`, `Text`,
+`Muted`, `Caption`, `Mono`, `Button`, `Primary`, `Field`, `Section`, `Card`,
+`Row`, and `PathBox`. `Kit.Button` also takes an asynchronous action, disables
+itself while it runs, and reports a failure in a dialog. `KitDialogs` opens native
+file and folder pickers and small confirmation, message, and error dialogs.
 
-For custom drawing, read the current palette during paint and invalidate when
-appearance changes. If subscribing to `KitStyle.AppearanceChanged`, unsubscribe
-when the page is disposed. The shared styling pass is idempotent and reuses
-controls, preserving entered values and native keyboard/accessibility behaviour.
+Colors and type sizes are shared resources named by `KitKeys`. Bind to them with
+`control.Bind(property, KitKeys.Surface)` and an open page follows theme changes
+on its own. Custom drawing reads `Kit.Palette` while rendering; subscribe to
+`Kit.AppearanceChanged` while attached to the visual tree and invalidate there.
+Stock Avalonia controls already follow the palette, accent, font, and text size.
+
+Tool parameters can steer the generated form: `Group` names the section a
+parameter appears in, and `Advanced` folds it under **Advanced**. Left unset,
+required parameters are **Inputs**, the rest **Options**, and optional lists and
+paths whose description starts with "Optional" or "Leave empty" are advanced. A
+`Lines` parameter whose description mentions `vpk:` gets buttons to add files,
+folders, and entries picked from a game's pack.
 
 ## Validation
 

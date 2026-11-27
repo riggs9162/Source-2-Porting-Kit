@@ -6,7 +6,8 @@ Source Backport is the V4 Windows desktop application built with C# and .NET 10.
 backend and directory-based add-ons. It does not load the Python applications.
 
 V4 is a small set of tools for moving Half-Life: Alyx and other Source 2 assets
-into Source 1 games such as Garry's Mod. The sidebar groups them under
+into Source 1 games such as Garry's Mod. **Home** shows every tool as a tile, what
+still needs setting up, and the latest jobs. The sidebar groups the tools under
 **Materials**, **Models**, and **Sounds**:
 
 - **Models > Model port** turns Source 2 models into a compiled, verified addon.
@@ -30,12 +31,27 @@ remain usable. Running `Build.ps1` directly stops at the first build error.
 .\Start.ps1 -NoBuild
 ```
 
-The desktop, CLI, backend, and included add-ons use the libraries shipped with
-the .NET SDK. The optional MCP entry point uses the pinned official C# MCP SDK.
+The desktop is built with [Avalonia](https://avaloniaui.net/) 11, restored from
+NuGet on the first build. The CLI, backend, and porting add-on use only the
+libraries shipped with the .NET SDK. The optional MCP entry point uses the pinned
+official C# MCP SDK.
+
+Running a tool queues a job and keeps you on its page. The bar at the bottom of the
+window follows the running job, or shows the last finished one; click it to open
+the job's progress, outputs, and log under **Jobs**. **Edit and run again** there
+loads an earlier job's settings back into its tool. Each tool form puts its
+required inputs first and folds rarely changed options under **Advanced**; it
+remembers what you typed between runs and restarts.
+
+Source lists such as **Models** have **Add from a pack...**, which lists a game's
+`_dir.vpk` and adds the picked models, materials, or folders as `vpk:` lines.
+Installed Half-Life: Alyx, Counter-Strike 2, Deadlock, Dota 2, and SteamVR Home
+packs are offered from your Steam libraries.
 
 Porting also needs external programs: Source2Viewer-CLI to read Source 2 assets,
 StudioMDL to compile models, and ffmpeg to decode sounds. Set their paths once under
-**Settings**. StudioMDL CE works; the game folder holding `gameinfo.txt` is found
+**Settings**, or press **Find programs** there to fill them from PATH and your Steam
+libraries. StudioMDL CE works; the game folder holding `gameinfo.txt` is found
 beside it automatically.
 
 ## Included add-ons
@@ -215,17 +231,15 @@ cannot play.
 
 ## Personalize your workshop
 
-Open **Appearance** in the sidebar or toolbar. Choose Graphite, Blueprint, or
-Paper, then set an accent color, interface font, text size, spacing, and personal
-workspace name. The RAM readout can also be hidden. **Apply appearance** saves
-these preferences and updates the shell and add-on controls immediately, without
-restarting. Preferences return at the next launch. **Reset choices** restores the
-form defaults; apply them to save.
+Open **Settings** and use its **Appearance** section. Choose Graphite, Blueprint,
+or Paper, then set an accent color, interface font, text size, spacing, and the
+workshop name shown on **Home**. The memory readout under the navigation can also
+be hidden. Every change applies at once, to the shell and to open add-on pages,
+and is saved for the next launch.
 
-The interface uses native drawing and small reusable vector marks. Themes add no
-browser runtime, background images, or animated effects. Very low-contrast custom
-accents are adjusted to keep controls readable. The build/output filenames and
-add-on IDs retain their V4 names for compatibility with existing scripts.
+Very low-contrast custom accents are adjusted to keep controls readable. The
+build/output filenames and add-on IDs retain their V4 names for compatibility with
+existing scripts.
 
 The [visual rules](DESIGN.md) describe the identity; the [add-on guide](ADDONS.md)
 documents the shared styling API.
@@ -241,8 +255,8 @@ v4/
   src/
     Kit.Contracts/          # UI-independent add-on, tool, asset, and service APIs
     Kit.Core/               # Loader, jobs, hooks, settings, workspaces, cache, processes
-    Kit.DesktopSdk/         # Optional native-page interface and shared controls
-    Kit.Desktop/            # Windows Forms shell and schema-driven tool pages
+    Kit.DesktopSdk/         # Avalonia page interface, theme resources, controls, and dialogs
+    Kit.Desktop/            # Avalonia shell, schema-driven tool forms, jobs, and settings
     Kit.Cli/                # Headless access to the same tools and job queue
     Kit.Mcp/                # Official MCP stdio transport over the shared agent API
   .state/                   # Ignored local settings, cache, logs, job history, outputs
