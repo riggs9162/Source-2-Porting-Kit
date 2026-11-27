@@ -12,7 +12,7 @@ public sealed class ModelPortTool : ITool
         "Ports Source 2 models into a compiled Source 1 addon: props and ragdolls with their textures, skins, LODs, animations and physics. Stages are checkpointed: running a project again resumes it, adds any new models to it, and rebuilds only what changed settings affect.",
         [
             new("sources", "Models", ParameterKind.Lines, Required: true, Description: "One per line: vpk:<vpk path>:<resource>.vmdl_c, a loose .vmdl_c, an exported .glb, or an exported folder."),
-            new("project", "Project folder", ParameterKind.Directory, Required: true, Description: "Keeps editable sources, reports and the finished addon. It must be outside the input folders."),
+            new("project", "Project folder", ParameterKind.Directory, Description: "Keeps editable sources, reports and the finished addon. It must be outside the input folders and the addon folder. Leave empty to keep it in the kit's own folder, named after the namespace."),
             new("namespace", "Namespace", ParameterKind.Text, "ports", Description: "Folder inside models and materials, for example my_addon/props."),
             new("model_type", "Model type", ParameterKind.Choice, "auto", Description: "Auto makes jointed characters ragdolls and everything else a prop.", Choices: ["auto", "prop", "ragdoll"]),
             new("include_animations", "Include source animations", ParameterKind.Boolean, "true"),
@@ -53,12 +53,21 @@ public sealed class ModelPortTool : ITool
         return resolved ?? throw new InvalidDataException("Set a compiler game folder containing gameinfo.txt.");
     }
 
+    /// <summary>An empty project folder resolves to one per namespace under the kit's state folder.</summary>
+    private static string Project(ToolContext context, ToolArguments arguments)
+    {
+        var project = arguments.Text("project");
+        if (project.Length > 0) return project;
+        var name = Resources.NormalizeNamespace(arguments.Text("namespace")).Replace('/', '_');
+        return Path.Combine(context.Host.StateDirectory, "addons", "porting", "projects", name.Length > 0 ? name : "ports");
+    }
+
     public async Task<ToolResult> RunAsync(ToolContext context, ToolArguments arguments, CancellationToken cancellationToken)
     {
         var compiler = Compiler(context, arguments);
         var options = new WorkflowOptions
         {
-            Sources = arguments.Text("sources"), Project = arguments.Text("project"), Namespace = Resources.NormalizeNamespace(arguments.Text("namespace")),
+            Sources = arguments.Text("sources"), Project = Project(context, arguments), Namespace = Resources.NormalizeNamespace(arguments.Text("namespace")),
             ModelType = arguments.Text("model_type"), MaterialSource = arguments.Text("material_source"), VrfExecutable = arguments.Text("vrf"), Compiler = compiler,
             Game = Game(compiler, arguments), IncludeSourceAnimations = arguments.Boolean("include_animations"), EmitNormal = arguments.Boolean("emit_normal"),
             FoliageSway = arguments.Boolean("foliage_sway"),

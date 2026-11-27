@@ -65,7 +65,7 @@ public static class PortWorkflow
             if (Path.GetDirectoryName(folder) is null || Path.GetFileName(folder).Equals("addons", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Choose the addon's own folder, not a drive or the addons folder that holds it.");
             if (WorkflowPaths.Within(project, folder) || WorkflowPaths.Within(folder, project))
-                throw new InvalidDataException("Keep editable project sources outside the addon folder.");
+                throw new InvalidDataException("Keep the project folder outside the addon folder. Leave the project folder empty to keep it in the kit's own folder.");
             return;
         }
         if (options.GmodAddons.Length == 0 || !Path.GetFileName(Path.GetFullPath(options.GmodAddons).TrimEnd(Path.DirectorySeparatorChar)).Equals("addons", StringComparison.OrdinalIgnoreCase) || !Directory.Exists(options.GmodAddons))
