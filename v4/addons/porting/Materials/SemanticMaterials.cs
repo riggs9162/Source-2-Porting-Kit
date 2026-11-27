@@ -17,6 +17,12 @@ public static partial class SemanticMaterials
     [GeneratedRegex(@"^(.+)_([a-z0-9]{3,4})_([0-9a-f]+)\z")]
     private static partial Regex CompiledName();
 
+    /// <summary>A shader-unpacked builtin default: the compiled texture's name with its 8-digit hash, then the role it was unpacked for.</summary>
+    /// <remarks>Source 2 Viewer releases that stopped writing the "Compiled Textures" block still name every unpacked image this way, so the
+    /// image's own name carries the compiled identity, for example default_ao_tga_559f1ac6_AmbientOcclusion.</remarks>
+    [GeneratedRegex(@"^([a-z0-9_]+_[a-z0-9]{3,4}_[0-9a-f]{8})_[A-Za-z]+\z")]
+    private static partial Regex ExportedDefault();
+
     private static readonly string[] MaterialSuffixes = [".vmat", ".vmat_c"];
 
     private static string Stem(string path)
@@ -78,10 +84,19 @@ public static partial class SemanticMaterials
             var image = fields.GetValueOrDefault(parameter, "");
             if (!image.StartsWith("materials/default/", StringComparison.Ordinal) || role == "roughness") continue;
             var candidates = CompiledCandidates(image, compiled);
-            if (candidates.Count != 1 || !candidates[0].Get("resource").Str().StartsWith("materials/default/", StringComparison.Ordinal))
-                throw new InvalidDataException($"Builtin default lacks one compiled texture identity: {rawVmat}: {parameter}");
-            var resource = candidates[0].Get("resource").Str();
-            var matches = Directory.GetFiles(rawRoot, Stem(resource) + ".png", SearchOption.AllDirectories);
+            string resource, pattern;
+            if (compiled.Count == 0 && ExportedDefault().Match(Stem(image)) is { Success: true } exported)
+            {
+                resource = "materials/default/" + exported.Groups[1].Value + ".vtex";
+                pattern = Stem(image) + ".png";
+            }
+            else if (candidates.Count == 1 && candidates[0].Get("resource").Str().StartsWith("materials/default/", StringComparison.Ordinal))
+            {
+                resource = candidates[0].Get("resource").Str();
+                pattern = Stem(resource) + ".png";
+            }
+            else throw new InvalidDataException($"Builtin default lacks one compiled texture identity: {rawVmat}: {parameter}");
+            var matches = Directory.GetFiles(rawRoot, pattern, SearchOption.AllDirectories);
             if (matches.Length != 1) throw new InvalidDataException($"Builtin default lacks one exact compiled image: {rawVmat}: {resource}");
             var path = Path.GetFullPath(matches[0]);
             sources[role] = new JsonObject
@@ -103,7 +118,7 @@ public static partial class SemanticMaterials
             var pixels = SourceImage.Open(path)!.ToRgba().Data;
             var shader = source.Get("shader").Str();
             var image = source.Get("image").Str();
-            var basename = image[(image.LastIndexOf('/') + 1)..];
+            var basename = AuthoredName(image[(image.LastIndexOf('/') + 1)..]);
             int[] low = [255, 255, 255, 255], high = [0, 0, 0, 0];
             bool uniformRgb = true, allWhite = true, blackRgb = true, grey = true, alpha128 = true, alpha255 = true;
             for (var i = 0; i < pixels.Length; i += 4)
@@ -159,6 +174,14 @@ public static partial class SemanticMaterials
             proof[role] = record;
         }
         return proof;
+    }
+
+    /// <summary>The authored file name behind an unpacked builtin default, such as default_ao.tga for default_ao_tga_559f1ac6_AmbientOcclusion.png.</summary>
+    /// <remarks>A name that is not an unpacked export is returned unchanged.</remarks>
+    private static string AuthoredName(string name)
+    {
+        if (ExportedDefault().Match(Path.GetFileNameWithoutExtension(name)) is not { Success: true } exported) return name;
+        return CompiledName().Match(exported.Groups[1].Value) is { Success: true } compiled ? compiled.Groups[1].Value + "." + compiled.Groups[2].Value : name;
     }
 
     private static byte[] ExtractChannels(byte[] rgba, int pixels, int channels)
