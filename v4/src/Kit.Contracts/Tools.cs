@@ -4,6 +4,10 @@ namespace PortingKit;
 
 public enum ParameterKind { Text, File, Directory, Integer, Boolean, Choice, Lines }
 
+/// <param name="Group">Names the desktop form section the parameter appears in. Empty uses Inputs for required
+/// parameters and Options for the rest.</param>
+/// <param name="Advanced">Folds the parameter away in the desktop form. Null decides from the parameter: optional
+/// lists and overrides, and paths that fall back to a setting, are advanced.</param>
 public sealed record ToolParameter(
     string Key,
     string Label,
@@ -13,7 +17,9 @@ public sealed record ToolParameter(
     string Description = "",
     string[]? Choices = null,
     int Minimum = int.MinValue,
-    int Maximum = int.MaxValue);
+    int Maximum = int.MaxValue,
+    string Group = "",
+    bool? Advanced = null);
 
 public sealed record ToolDefinition(
     string Name,
