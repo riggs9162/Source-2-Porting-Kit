@@ -272,11 +272,13 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
             };
             var result = MaterialBuilder.Build(entry.ToSource(), Path.Combine(payload, "materials", materialPath.Replace('/', Path.DirectorySeparatorChar)), target[(cut + 1)..], materialPath, material, context);
             written.AddRange(result.Written);
+            var unknown = VmatCoverage.UnknownKeys(entry);
+            if (unknown.Count > 0) context.Warn($"{relative} ({entry.Shader}) has parameters the kit does not translate yet: {string.Join(", ", unknown)}");
             audits.Add(new JsonObject
             {
                 ["source"] = relative, ["target"] = target, ["status"] = "adapted",
                 ["notes"] = new JsonArray(entry.Warnings.Concat(result.Notes).Select(note => (JsonNode?)note).ToArray()),
-                ["shader"] = entry.Shader, ["target_shader"] = material.Shader, ["source_provenance"] = provenance
+                ["shader"] = entry.Shader, ["target_shader"] = material.Shader, ["coverage"] = VmatCoverage.Report(entry), ["source_provenance"] = provenance
             });
         }
         var aliasAudits = WriteAliases(payload, folder, required, aliases, audits, written, context);

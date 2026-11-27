@@ -20,6 +20,12 @@ public sealed class VmatEntry
     /// <summary>How each role was found: vmat, sibling or literal.</summary>
     public Dictionary<string, string> Sources { get; } = [];
 
+    /// <summary>Every authored flag, parameter and texture key with its value, in file order, for the coverage report.</summary>
+    public OrderedDictionary<string, string> Authored { get; } = [];
+
+    /// <summary>Parameters the material drives from game code at runtime through its DynamicParams block.</summary>
+    public HashSet<string> Dynamic { get; } = [];
+
     public List<string> Warnings { get; } = [];
     public bool Translucent { get; set; }
     public bool Alphatest { get; init; }
@@ -177,6 +183,12 @@ public static partial class VmatParser
 
     [GeneratedRegex("\"(?<key>g_v[A-Za-z0-9_]+)\"\\s+\"(?<value>\\[[^\"]+\\])\"")]
     private static partial Regex VectorPattern();
+
+    [GeneratedRegex("\"(?<key>(?:F_|g_|Texture|Glass)[A-Za-z0-9_]+)\"\\s+\"(?<value>[^\"]*)\"")]
+    private static partial Regex AuthoredPattern();
+
+    [GeneratedRegex("\"DynamicParams\"\\s*\\{(?<body>[^}]*)\\}")]
+    private static partial Regex DynamicBlock();
 
     [GeneratedRegex("\"PhysicsSurfaceProperties\"\\s+\"([^\"]+)\"")]
     private static partial Regex SurfacePattern();
@@ -461,6 +473,10 @@ public static partial class VmatParser
             }
             if (resolved is not null) entry.Resolved[role] = resolved;
         }
+        var dynamicBody = DynamicBlock().Match(text) is { Success: true } block ? block.Groups["body"].Value : "";
+        foreach (Match match in AuthoredPattern().Matches(dynamicBody)) entry.Dynamic.Add(match.Groups["key"].Value);
+        var staticText = dynamicBody.Length > 0 ? text.Replace(dynamicBody, "") : text;
+        foreach (Match match in AuthoredPattern().Matches(staticText)) entry.Authored.TryAdd(match.Groups["key"].Value, match.Groups["value"].Value);
         DeriveIntent(entry, flags);
         return entry;
     }
