@@ -46,11 +46,8 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
             {
                 if (job.VpkFilepaths.Count == 0) throw new InvalidDataException("Select exact VMDL resources inside the VPK");
                 foreach (var name in job.VpkFilepaths)
-                {
-                    var path = Resources.Relative(name);
-                    if (!path.EndsWith(".vmdl_c", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException($"Model input must name an exact .vmdl_c resource: {name}");
-                    assets.Add(PortAsset.Create(source, path, path));
-                }
+                    foreach (var path in PackModels(source, name))
+                        assets.Add(PortAsset.Create(source, path, path));
             }
             else if (extension == ".vmdl_c") assets.Add(PortAsset.Create(source, "", Path.GetFileName(source)));
             else assets.AddRange(ExportedAssets(options, source));
@@ -60,6 +57,18 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
         if (unique.Select(asset => WorkflowPaths.Model(options, asset).ToLowerInvariant()).Distinct().Count() != unique.Count)
             throw new InvalidDataException("Selected resources collide under the output namespace");
         return unique;
+    }
+
+    /// <summary>The compiled models one pack selection names: an exact <c>.vmdl_c</c>, or every model under a folder.</summary>
+    /// <remarks>A folder such as <c>models/props_street/</c>, the link Source 2 Viewer copies for a folder, includes its
+    /// subfolders.</remarks>
+    private static IEnumerable<string> PackModels(string pack, string name)
+    {
+        var path = Resources.Relative(name);
+        if (path.EndsWith(".vmdl_c", StringComparison.OrdinalIgnoreCase)) return [path];
+        if (Path.GetExtension(path.TrimEnd('/')).Length > 0) throw new InvalidDataException($"Model input must name a .vmdl_c resource or a folder of them: {name}");
+        var models = VpkListing.Under(pack, path, ".vmdl_c");
+        return models.Count > 0 ? models : throw new InvalidDataException($"No compiled models (.vmdl_c) are in the pack under {name}");
     }
 
     private static IEnumerable<PortAsset> ExportedAssets(WorkflowOptions options, string source)
