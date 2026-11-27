@@ -491,6 +491,54 @@ public static partial class PbrMaps
         return output;
     }
 
+    /// <summary>Colours a glow mask by the surface's albedo, as Source 2's g_flSelfIllumAlbedoFactor does.</summary>
+    /// <remarks>Source 2 multiplies the emission by <c>lerp(1, albedo, factor)</c> in linear light, so a factor of 1 makes a white mask
+    /// glow in the surface's own colour and 0 leaves the tint alone. Both maps are sRGB-encoded here, so the product is taken in linear
+    /// and encoded back.</remarks>
+    public static FloatImage TintGlowByAlbedo(FloatImage selfillum, FloatImage color, double factor)
+    {
+        int height = selfillum.Height, width = selfillum.Width;
+        var albedo = Rgb(color, height, width);
+        var glow = Rgb(selfillum, height, width);
+        Textures.SrgbToLinear(albedo);
+        Textures.SrgbToLinear(glow);
+        var amount = (float)Math.Clamp(factor, 0.0, 1.0);
+        for (var i = 0; i < glow.Length; i++) glow[i] *= 1f - amount + amount * albedo[i];
+        Textures.LinearToSrgb(glow);
+        return new FloatImage(height, width, 3, glow);
+    }
+
+    /// <summary>Adds a tinted glow into a basetexture's colour, for an unlit material whose shader has no separate emissive pass.</summary>
+    /// <remarks>Source 2's unlit output is the albedo plus the self-illumination; both are added in linear light and clamped, since an
+    /// 8-bit basetexture cannot hold anything brighter than white.</remarks>
+    public static void AddGlow(ByteImage basetexture, ByteImage selfillum, IReadOnlyList<double> tint, double brightness)
+    {
+        var pixels = basetexture.Height * basetexture.Width;
+        var baseRgb = new float[pixels * 3];
+        var glowRgb = new float[pixels * 3];
+        for (var i = 0; i < pixels; i++)
+            for (var c = 0; c < 3; c++)
+            {
+                baseRgb[i * 3 + c] = basetexture.Data[i * basetexture.Channels + c] / 255f;
+                glowRgb[i * 3 + c] = selfillum.Data[i * selfillum.Channels + c] / 255f;
+            }
+        Textures.SrgbToLinear(baseRgb);
+        Textures.SrgbToLinear(glowRgb);
+        for (var i = 0; i < baseRgb.Length; i++) baseRgb[i] = Math.Clamp(baseRgb[i] + glowRgb[i] * (float)(tint[i % 3] * brightness), 0f, 1f);
+        Textures.LinearToSrgb(baseRgb);
+        for (var i = 0; i < pixels; i++)
+            for (var c = 0; c < 3; c++) basetexture.Data[i * basetexture.Channels + c] = Quantize(baseRgb[i * 3 + c]);
+    }
+
+    /// <summary>Three-channel colour from a map of any channel count, grey for single-channel maps.</summary>
+    private static float[] Rgb(FloatImage image, int height, int width)
+    {
+        var output = new float[height * width * 3];
+        for (var i = 0; i < height * width; i++)
+            for (var c = 0; c < 3; c++) output[i * 3 + c] = image.Data[i * image.Channels + Math.Min(c, image.Channels - 1)];
+        return output;
+    }
+
     /// <summary>The <c>_selfillum</c> mask: an sRGB colour map where non-black pixels glow.</summary>
     public static ByteImage BakeSelfillum(FloatImage selfillum)
     {

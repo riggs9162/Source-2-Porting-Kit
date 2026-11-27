@@ -268,12 +268,12 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
             var sway = options.FoliageSway ? entry.Sway : null;
             var material = new MaterialOptions
             {
-                ClampSize = clamp, EmitNormal = !staticVariant && sway is null && options.EmitNormal && entry.Has("normal"), BakeNormalDetail = staticVariant || sway is not null,
+                ClampSize = clamp, EmitNormal = !staticVariant && sway is null && !entry.Unlit && options.EmitNormal && entry.Has("normal"), BakeNormalDetail = staticVariant || sway is not null,
                 Translucent = entry.Translucent, Alphatest = entry.Alphatest, Tintable = entry.Tintable,
                 AlphatestReference = entry.AlphatestReference ?? 0.5, TwoSided = entry.TwoSided, HalfLambert = entry.WrapLighting, Sway = sway,
                 TexCoordScale = entry.TexCoordScale, TexCoordOffset = entry.TexCoordOffset, TexCoordScroll = entry.TexCoordScroll, Additive = entry.Additive,
                 DetailMode = entry.DetailMode, DetailScale = entry.DetailScale, DetailOffset = entry.DetailOffset, DetailRotation = entry.DetailRotation,
-                DetailBlendFactor = entry.DetailBlendFactor
+                DetailBlendFactor = entry.DetailBlendFactor, Unlit = entry.Unlit, Shader = entry.Unlit ? "UnlitGeneric" : "VertexLitGeneric"
             };
             var result = MaterialBuilder.Build(entry.ToSource(), Path.Combine(payload, "materials", materialPath.Replace('/', Path.DirectorySeparatorChar)), target[(cut + 1)..], materialPath, material, context);
             written.AddRange(result.Written);

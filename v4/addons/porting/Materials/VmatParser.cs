@@ -66,6 +66,15 @@ public sealed class VmatEntry
     /// <summary>g_flDetailBlendFactor; Source 2 defaults it to 1.</summary>
     public double DetailBlendFactor { get; init; } = 1.0;
 
+    /// <summary>F_UNLIT: the surface ignores lighting.</summary>
+    public bool Unlit { get; init; }
+
+    /// <summary>g_flSelfIllumAlbedoFactor: how much the albedo colours the glow.</summary>
+    public double? SelfillumAlbedoFactor { get; init; }
+
+    /// <summary>g_flOpacityScale, multiplied into the translucency.</summary>
+    public double? OpacityScale { get; init; }
+
     /// <summary>F_ADDITIVE_BLEND: the surface adds its colour to what is behind it.</summary>
     public bool Additive { get; init; }
 
@@ -126,6 +135,8 @@ public sealed class VmatEntry
             Tintmask = tint ? Map("tintmask") : null,
             Heightmap = Map("heightmap"),
             Detail = DetailMode > 0 ? Map("detail") : null,
+            SelfillumAlbedoFactor = SelfillumAlbedoFactor,
+            OpacityScale = OpacityScale,
             ColorConstant = Constants.GetValueOrDefault("color"),
             NormalConstant = Constants.GetValueOrDefault("normal"),
             AoConstant = Constants.GetValueOrDefault("ao"),
@@ -434,6 +445,9 @@ public static partial class VmatParser
             TexCoordScale = Pair(vectors, "g_vTexCoordScale") ?? (1.0, 1.0),
             TexCoordOffset = Pair(vectors, "g_vTexCoordOffset") ?? (0.0, 0.0),
             TexCoordScroll = Pair(vectors, "g_vTexCoordScrollSpeed") ?? (0.0, 0.0),
+            Unlit = flags.GetValueOrDefault("F_UNLIT") == "1",
+            SelfillumAlbedoFactor = Scalar("g_flSelfIllumAlbedoFactor"),
+            OpacityScale = Scalar("g_flOpacityScale"),
             DetailMode = int.TryParse(flags.GetValueOrDefault("F_DETAIL_TEXTURE"), CultureInfo.InvariantCulture, out var detailMode) ? detailMode : 0,
             DetailScale = Pair(vectors, "g_vDetailTexCoordScale") ?? (1.0, 1.0),
             DetailOffset = Pair(vectors, "g_vDetailTexCoordOffset") ?? (0.0, 0.0),

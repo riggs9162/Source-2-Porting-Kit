@@ -32,6 +32,10 @@ public static partial class VmatCoverage
         Rule("^F_RENDER_BACKFACES$", Translated, "$nocull"),
         Rule("^(F_TRANSLUCENT|F_BLEND_MODE|F_ALPHA_BLEND)$", Translated, "$translucent"),
         Rule("^(F_ADDITIVE_BLEND|F_ADDITIVE_BLEND_OVER_ALPHA)$", Translated, "$additive"),
+        Rule("^F_UNLIT$", Translated, "UnlitGeneric, with any glow added into the colour"),
+        Rule("^g_flSelfIllumAlbedoFactor$", Baked, "the glow mask is coloured by the albedo"),
+        Rule("^g_flOpacityScale$", Baked, "multiplied into the translucency"),
+        Rule("^g_vSelfIllumScrollSpeed$", NoEquivalent, "a scrolling glow mask; Source 1's emissive pass can only scroll a flow texture"),
         Rule("^(F_SELF_ILLUM|g_flSelfIllumBrightness|g_flSelfIllumScale|g_vSelfIllumTint|g_flSelfIllumFlowAmount|g_flSelfIllumFlowSpeed|g_flSelfIllumFlowFrequency|g_flSelfIllumOverallScale)$", Translated, "self-illumination mask, tint, brightness and EmissiveBlend flow"),
         Rule("^(F_TINT_MASK|g_flModelTintAmount)$", Translated, "$blendtintbybasealpha with the mask in basetexture alpha"),
         Rule("^g_vColorTint$", Baked, "multiplied into the colour texture"),
@@ -61,7 +65,7 @@ public static partial class VmatCoverage
     /// <summary>Values a key carries when the author left it alone, which therefore need no port.</summary>
     private static readonly Dictionary<string, string[]> Defaults = new(StringComparer.Ordinal)
     {
-        ["g_vTexCoordScale"] = ["1 1"], ["g_vTexCoordOffset"] = ["0 0"], ["g_vTexCoordScrollSpeed"] = ["0 0"],
+        ["g_vTexCoordScale"] = ["1 1"], ["g_vTexCoordOffset"] = ["0 0"], ["g_vTexCoordScrollSpeed"] = ["0 0"], ["g_vSelfIllumScrollSpeed"] = ["0 0"], ["g_flOpacityScale"] = ["1"],
         ["g_vColorTint"] = ["1 1 1"], ["g_flModelTintAmount"] = ["1"], ["g_flFadeExponent"] = ["1"],
         ["g_nScaleTexCoordUByModelScaleAxis"] = ["0"], ["g_nScaleTexCoordVByModelScaleAxis"] = ["0"], ["g_flMetalness"] = ["0"]
     };

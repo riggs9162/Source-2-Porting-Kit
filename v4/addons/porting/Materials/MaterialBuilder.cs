@@ -31,6 +31,12 @@ public sealed class MaterialSource
     public PixelSource? Tintmask { get; init; }
     public PixelSource? Heightmap { get; init; }
 
+    /// <summary>g_flSelfIllumAlbedoFactor: how much the albedo colours the glow, from 0 to 1.</summary>
+    public double? SelfillumAlbedoFactor { get; init; }
+
+    /// <summary>g_flOpacityScale, multiplied into the translucency.</summary>
+    public double? OpacityScale { get; init; }
+
     /// <summary>The tiling detail texture, present only when the material turns its detail feature on.</summary>
     public PixelSource? Detail { get; init; }
     public double[]? ColorConstant { get; init; }
@@ -199,6 +205,9 @@ public sealed class MaterialOptions
 
     /// <summary>How strongly the detail texture blends in, from 0 to 1.</summary>
     public double DetailBlendFactor { get; set; } = 1.0;
+
+    /// <summary>F_UNLIT: the surface ignores lighting. The shader is UnlitGeneric and any glow is added into the colour.</summary>
+    public bool Unlit { get; set; }
 
     /// <summary>Adds the surface's colour to what is behind it, $additive 1.</summary>
     public bool Additive { get; set; }
@@ -479,9 +488,9 @@ public static class MaterialBuilder
     private static MaterialResult BuildFake(MaterialSource source, string outputDir, string name, string materialPath, MaterialOptions options, PortContext context)
     {
         var result = new MaterialResult(name, materialPath, outputDir);
-        var emitPhong = source.Has("roughness") || source.Has("metallic");
-        var emitEnvmap = source.Has("metallic");
-        var phongDrop = emitPhong ? "" : "no roughness or metallic signal";
+        var emitPhong = !options.Unlit && (source.Has("roughness") || source.Has("metallic"));
+        var emitEnvmap = !options.Unlit && source.Has("metallic");
+        var phongDrop = options.Unlit ? "an unlit surface has no specular" : emitPhong ? "" : "no roughness or metallic signal";
         if (emitPhong && !options.EmitNormal) (emitPhong, phongDrop) = (false, "shipped without a normal map");
         if (emitPhong && options.Shader == "LightmappedGeneric") (emitPhong, phongDrop) = (false, "the brush shader reads no Phong exponent texture");
         var capabilities = Vmt.Capabilities(options.Branch);
@@ -494,6 +503,13 @@ public static class MaterialBuilder
         result.Height = maps.Height;
         context.Log($"Working resolution {maps.Width}x{maps.Height}");
         result.Stats = PbrMaps.Stats(maps.Roughness, maps.Metallic, maps.Height, maps.Width);
+        if (source.OpacityScale is { } opacityScale && opacityScale != 1.0 && maps.Translucency is { } opacity)
+        {
+            for (var i = 0; i < opacity.Data.Length; i++) opacity.Data[i] = Math.Clamp(opacity.Data[i] * (float)opacityScale, 0f, 1f);
+            context.Log($"  opacity scaled by {Fmt.G(opacityScale)}");
+        }
+        if (source.SelfillumAlbedoFactor is > 0.0 && maps.Selfillum is { } glowMask)
+            maps = maps with { Selfillum = PbrMaps.TintGlowByAlbedo(glowMask, maps.Color, source.SelfillumAlbedoFactor.Value) };
         var flatNormal = PbrMaps.IsFlatNormal(maps.Normal);
         if (source.GlassTint is not null && flatNormal) (emitPhong, phongDrop) = (false, "flat glass uses the separate reflection mask");
         var emitBumpmap = options.EmitNormal && !(flatNormal && !emitPhong);
@@ -580,6 +596,12 @@ public static class MaterialBuilder
                     result.Dropped.Add(("selfillum", "the glow mask is black"));
                 }
             }
+            if (options.Unlit && selfillum is not null && basetexture is not null)
+            {
+                PbrMaps.AddGlow(basetexture, selfillum, source.SelfillumTint ?? [1.0, 1.0, 1.0], (source.SelfillumBrightness ?? 1.0) * (source.SelfillumOverallScale ?? 1.0));
+                selfillum = null;
+                result.Notes.Add("unlit: the glow is added into the colour, since UnlitGeneric has no emissive pass");
+            }
         }
         else context.Log("VTF generation off - writing the VMT only");
         context.Check();
@@ -648,6 +670,7 @@ public static class MaterialBuilder
         if (options.Sway is not null && options.Shader == "VertexLitGeneric")
             foreach (var (key, value) in options.Sway.Parameters()) extra[key] = value;
         if (options.Additive) extra["$additive"] = "1";
+        if (options.Shader == "UnlitGeneric") extra["$model"] = "1";
         if (DetailWanted(source, options))
             foreach (var (key, value) in DetailParams(options, $"{materialPath}/{name}_detail")) extra[key] = value;
         if (UvTransform(options) is { } transform)
@@ -670,10 +693,13 @@ public static class MaterialBuilder
         return extra;
     }
 
+    /// <summary>The model shaders, lit and unlit, which both take texture transforms, scrolling and $detail.</summary>
+    private static bool ModelShader(MaterialOptions options) => options.Shader is "VertexLitGeneric" or "UnlitGeneric";
+
     /// <summary>Whether the material's detail texture can be ported: the feature is on, the shader is VertexLitGeneric and the map is a file.</summary>
     /// <remarks>Modes 3 and 4 add detail normals, which Source 1 has no slot for; mode 4 still keeps its overlay colour.</remarks>
     private static bool DetailWanted(MaterialSource source, MaterialOptions options) =>
-        options.Shader == "VertexLitGeneric" && options.DetailMode is 1 or 2 or 4 && source.Detail?.Path is not null;
+        ModelShader(options) && options.DetailMode is 1 or 2 or 4 && source.Detail?.Path is not null;
 
     /// <summary>The $detail block for an authored detail texture.</summary>
     /// <remarks>
@@ -702,7 +728,7 @@ public static class MaterialBuilder
     /// transform is already spent on the Hammer texture size.</remarks>
     private static string? UvTransform(MaterialOptions options)
     {
-        if (options.Shader != "VertexLitGeneric") return null;
+        if (!ModelShader(options)) return null;
         var ((scaleU, scaleV), (offsetU, offsetV)) = (options.TexCoordScale, options.TexCoordOffset);
         if (scaleU == 1.0 && scaleV == 1.0 && offsetU == 0.0 && offsetV == 0.0) return null;
         return $"center 0 0 scale {Fmt.G(scaleU)} {Fmt.G(scaleV)} rotate 0 translate {Fmt.G(offsetU)} {Fmt.G(offsetV)}";
@@ -715,7 +741,7 @@ public static class MaterialBuilder
     private static List<string> ScrollProxies(MaterialOptions options, bool bumpmapped, List<string> notes)
     {
         var (speedU, speedV) = options.TexCoordScroll;
-        if (options.Shader != "VertexLitGeneric" || (speedU == 0.0 && speedV == 0.0)) return [];
+        if (!ModelShader(options) || (speedU == 0.0 && speedV == 0.0)) return [];
         var rate = Math.Sqrt(speedU * speedU + speedV * speedV);
         var angle = Math.Atan2(speedV, speedU) * 180.0 / Math.PI;
         var (scaleU, scaleV) = options.TexCoordScale;
