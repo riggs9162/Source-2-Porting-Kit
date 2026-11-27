@@ -54,12 +54,18 @@ public sealed class ModelPortTool : ITool
     }
 
     /// <summary>An empty project folder resolves to one per namespace under the kit's state folder.</summary>
+    /// <remarks>A project folder that is, holds or sits inside the addon folder resolves the same way, because editable
+    /// sources must never land in the addon. The desktop remembers the last project folder, so this is a common slip.</remarks>
     private static string Project(ToolContext context, ToolArguments arguments)
     {
         var project = arguments.Text("project");
-        if (project.Length > 0) return project;
+        var addon = arguments.Text("addon_folder");
+        var overlaps = project.Length > 0 && addon.Length > 0 && (WorkflowPaths.Within(project, addon) || WorkflowPaths.Within(addon, project));
+        if (project.Length > 0 && !overlaps) return project;
         var name = Resources.NormalizeNamespace(arguments.Text("namespace")).Replace('/', '_');
-        return Path.Combine(context.Host.StateDirectory, "addons", "porting", "projects", name.Length > 0 ? name : "ports");
+        var fallback = Path.Combine(context.Host.StateDirectory, "addons", "porting", "projects", name.Length > 0 ? name : "ports");
+        if (overlaps) context.Log($"The project folder overlaps the addon folder, so the project is kept in {fallback} and only the finished files go to the addon.", LogLevel.Warning);
+        return fallback;
     }
 
     public async Task<ToolResult> RunAsync(ToolContext context, ToolArguments arguments, CancellationToken cancellationToken)
