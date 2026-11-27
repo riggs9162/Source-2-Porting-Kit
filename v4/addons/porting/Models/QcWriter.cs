@@ -67,6 +67,39 @@ public static class QcWriter
         PythonText.Write(path, string.Join('\n', lines) + "\n");
     }
 
+    /// <summary>Adds the model-wide render flags the source materials ask for to a written QC, and says why.</summary>
+    /// <remarks>
+    /// <para><c>$mostlyopaque</c> draws a model's opaque parts in the opaque pass and only its translucent parts in the translucent pass.
+    /// Without it, one translucent material makes studiomdl sort the whole model as translucent, which draws it in the wrong order
+    /// against the world. Alpha-tested materials are opaque to the renderer and do not count.</para>
+    /// <para><c>$donotcastshadows</c> mirrors F_DO_NOT_CAST_SHADOWS, but only when every material sets it: Source 1 decides shadows per
+    /// model, and a model with one shadow-casting material should keep its shadow.</para>
+    /// <para>The lines go after <c>$surfaceprop</c> so a rerun on an already flagged QC changes nothing.</para>
+    /// </remarks>
+    /// <returns>One line per flag added, for the stage report.</returns>
+    public static List<string> AddRenderFlags(string qcPath, IReadOnlyList<VmatEntry> materials)
+    {
+        var added = new List<string>();
+        if (materials.Count == 0) return added;
+        var flags = new List<(string Line, string Why)>();
+        var translucent = materials.Count(material => material.Translucent);
+        if (translucent > 0 && translucent < materials.Count)
+            flags.Add(("$mostlyopaque", $"{translucent} of {materials.Count} materials are translucent, so the opaque parts draw in the opaque pass"));
+        if (materials.All(material => material.Authored.GetValueOrDefault("F_DO_NOT_CAST_SHADOWS") == "1"))
+            flags.Add(("$donotcastshadows", "every material sets F_DO_NOT_CAST_SHADOWS"));
+        var lines = PythonText.Read(qcPath).Split('\n').ToList();
+        var anchor = lines.FindIndex(line => line.StartsWith("$surfaceprop", StringComparison.Ordinal));
+        if (anchor < 0) anchor = lines.FindIndex(line => line.StartsWith("$cdmaterials", StringComparison.Ordinal));
+        foreach (var (line, why) in flags)
+        {
+            if (lines.Contains(line)) continue;
+            lines.Insert(++anchor, line);
+            added.Add($"QC {line}: {why}");
+        }
+        if (added.Count > 0) PythonText.Write(qcPath, string.Join('\n', lines));
+        return added;
+    }
+
     private static void AddSkeletal(List<string> lines, QcContent content, GltfSkin skin, CoordinateMode coordinates)
     {
         lines.Add($"$body \"body\" \"{content.Name}.smd\"");
