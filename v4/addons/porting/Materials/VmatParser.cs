@@ -42,6 +42,33 @@ public sealed class VmatEntry
     /// <summary>The material's wind animation, or null when it is still.</summary>
     public FoliageSway? Sway { get; init; }
 
+    /// <summary>g_vTexCoordScale, how many times the textures repeat across the model's UVs.</summary>
+    public (double U, double V) TexCoordScale { get; init; } = (1.0, 1.0);
+
+    /// <summary>g_vTexCoordOffset, added after the scale.</summary>
+    public (double U, double V) TexCoordOffset { get; init; }
+
+    /// <summary>g_vTexCoordScrollSpeed, in texture repeats per second.</summary>
+    public (double U, double V) TexCoordScroll { get; init; }
+
+    /// <summary>F_DETAIL_TEXTURE: 0 none, 1 mod2x, 2 overlay, 3 normals, 4 overlay and normals.</summary>
+    public int DetailMode { get; init; }
+
+    /// <summary>g_vDetailTexCoordScale.</summary>
+    public (double U, double V) DetailScale { get; init; } = (1.0, 1.0);
+
+    /// <summary>g_vDetailTexCoordOffset.</summary>
+    public (double U, double V) DetailOffset { get; init; }
+
+    /// <summary>g_flDetailTexCoordRotation, in degrees.</summary>
+    public double DetailRotation { get; init; }
+
+    /// <summary>g_flDetailBlendFactor; Source 2 defaults it to 1.</summary>
+    public double DetailBlendFactor { get; init; } = 1.0;
+
+    /// <summary>F_ADDITIVE_BLEND: the surface adds its colour to what is behind it.</summary>
+    public bool Additive { get; init; }
+
     public double? RoughnessConstant { get; set; }
     public double? MetallicConstant { get; set; }
     public bool Selfillum { get; set; }
@@ -98,6 +125,7 @@ public sealed class VmatEntry
             Selfillum = glow ? Map("selfillum") : null,
             Tintmask = tint ? Map("tintmask") : null,
             Heightmap = Map("heightmap"),
+            Detail = DetailMode > 0 ? Map("detail") : null,
             ColorConstant = Constants.GetValueOrDefault("color"),
             NormalConstant = Constants.GetValueOrDefault("normal"),
             AoConstant = Constants.GetValueOrDefault("ao"),
@@ -145,7 +173,8 @@ public static partial class VmatParser
         ["selfillum_flow_waveform"] = ["TextureSelfIllumFlowWaveform"],
         ["translucency"] = ["TextureTranslucency", "TextureOpacity", "TextureAlpha", "GlassDustTranslucency"],
         ["tintmask"] = ["TextureTintMask"],
-        ["heightmap"] = ["TextureHeight", "TextureDisplacement"]
+        ["heightmap"] = ["TextureHeight", "TextureDisplacement"],
+        ["detail"] = ["TextureDetail"]
     };
 
     /// <summary>Filename tokens used by sibling auto-detect, including the g_t names VRF leaves in compiled texture filenames.</summary>
@@ -402,6 +431,15 @@ public static partial class VmatParser
             AlphatestReference = Scalar("g_flAlphaTestReference"),
             TwoSided = flags.GetValueOrDefault("F_RENDER_BACKFACES") == "1",
             WrapLighting = WrapsLight(shader, flags, Scalar("g_flDiffuseWrap")),
+            TexCoordScale = Pair(vectors, "g_vTexCoordScale") ?? (1.0, 1.0),
+            TexCoordOffset = Pair(vectors, "g_vTexCoordOffset") ?? (0.0, 0.0),
+            TexCoordScroll = Pair(vectors, "g_vTexCoordScrollSpeed") ?? (0.0, 0.0),
+            DetailMode = int.TryParse(flags.GetValueOrDefault("F_DETAIL_TEXTURE"), CultureInfo.InvariantCulture, out var detailMode) ? detailMode : 0,
+            DetailScale = Pair(vectors, "g_vDetailTexCoordScale") ?? (1.0, 1.0),
+            DetailOffset = Pair(vectors, "g_vDetailTexCoordOffset") ?? (0.0, 0.0),
+            DetailRotation = Scalar("g_flDetailTexCoordRotation") ?? 0.0,
+            DetailBlendFactor = Scalar("g_flDetailBlendFactor") ?? 1.0,
+            Additive = flags.GetValueOrDefault("F_ADDITIVE_BLEND") == "1" || flags.GetValueOrDefault("F_ADDITIVE_BLEND_OVER_ALPHA") == "1",
             Sway = int.TryParse(flags.GetValueOrDefault("F_FOLIAGE_ANIMATION"), CultureInfo.InvariantCulture, out var foliageMode) ? FoliageSway.From(foliageMode, Scalar) : null,
             RoughnessConstant = Scalar("g_flRoughness"),
             MetallicConstant = Scalar("g_flMetalness"),
@@ -461,6 +499,7 @@ public static partial class VmatParser
             else
             {
                 var useSiblings = allowSiblings && !ambiguous
+                    && role != "detail"
                     && (role != "tintmask" || flags.GetValueOrDefault("F_TINT_MASK") == "1")
                     && (role != "translucency" || raw is not null || entry.Translucent || entry.Alphatest);
                 var sibling = useSiblings ? SiblingFor(path, role) : null;
@@ -480,6 +519,10 @@ public static partial class VmatParser
         DeriveIntent(entry, flags);
         return entry;
     }
+
+    /// <summary>The first two components of an authored vector, or null when it is absent or malformed.</summary>
+    private static (double U, double V)? Pair(Dictionary<string, string> vectors, string key) =>
+        vectors.TryGetValue(key, out var raw) && ParseRgba(raw) is { } values ? (values[0], values[1]) : null;
 
     /// <summary>Whether light should wrap round the surface: diffuse wrap, back-face transmission, or a translucent xen plant.</summary>
     /// <remarks>Alyx ships one dandelion material with the flag misspelt F_DIFFSUE_WRAP, and the shader honours it, so both spellings count.

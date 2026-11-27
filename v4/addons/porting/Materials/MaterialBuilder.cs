@@ -30,6 +30,9 @@ public sealed class MaterialSource
     public PixelSource? Selfillum { get; init; }
     public PixelSource? Tintmask { get; init; }
     public PixelSource? Heightmap { get; init; }
+
+    /// <summary>The tiling detail texture, present only when the material turns its detail feature on.</summary>
+    public PixelSource? Detail { get; init; }
     public double[]? ColorConstant { get; init; }
     public double[]? NormalConstant { get; init; }
     public double[]? AoConstant { get; init; }
@@ -172,6 +175,33 @@ public sealed class MaterialOptions
 
     /// <summary>Wraps diffuse light round the surface, $halflambert 1.</summary>
     public bool HalfLambert { get; set; }
+
+    /// <summary>How many times every map repeats across the model's UVs, from Source 2's texture-coordinate scale.</summary>
+    public (double U, double V) TexCoordScale { get; set; } = (1.0, 1.0);
+
+    /// <summary>The texture-coordinate offset added after the scale.</summary>
+    public (double U, double V) TexCoordOffset { get; set; }
+
+    /// <summary>Texture repeats per second the maps scroll by.</summary>
+    public (double U, double V) TexCoordScroll { get; set; }
+
+    /// <summary>Source 2's F_DETAIL_TEXTURE value: 0 none, 1 mod2x, 2 overlay, 3 normals, 4 overlay and normals.</summary>
+    public int DetailMode { get; set; }
+
+    /// <summary>How many times the detail texture repeats across the model's UVs.</summary>
+    public (double U, double V) DetailScale { get; set; } = (1.0, 1.0);
+
+    /// <summary>The detail texture-coordinate offset.</summary>
+    public (double U, double V) DetailOffset { get; set; }
+
+    /// <summary>The detail texture's rotation in degrees.</summary>
+    public double DetailRotation { get; set; }
+
+    /// <summary>How strongly the detail texture blends in, from 0 to 1.</summary>
+    public double DetailBlendFactor { get; set; } = 1.0;
+
+    /// <summary>Adds the surface's colour to what is behind it, $additive 1.</summary>
+    public bool Additive { get; set; }
 
     /// <summary>Wind animation written as $treesway. A material that sways ships no $bumpmap, because tree sway does not move bumped lighting.</summary>
     public FoliageSway? Sway { get; set; }
@@ -556,7 +586,10 @@ public static class MaterialBuilder
         if (options.GenerateVtf && basetexture is not null)
         {
             Directory.CreateDirectory(outputDir);
-            Encode(ApplyOutputCap(basetexture, "color", options, context), Path.Combine(outputDir, name + "_color.vtf"), result, options, context, flags: Textures.FlagSrgb);
+            Encode(ApplyOutputCap(basetexture, "color", options, context), Path.Combine(outputDir, name + "_color.vtf"), result, options, context, flags: Textures.FlagSrgb,
+                coverageReference: options.Alphatest && !options.Translucent ? options.AlphatestReference : null);
+            if (DetailWanted(source, options) && Textures.LoadRgba(source.Detail!.Path, options.ClampSize) is { } detail)
+                Encode(Textures.ToBytes(detail), Path.Combine(outputDir, name + "_detail.vtf"), result, options, context);
             if (toolDimensions is var (toolHeight, toolWidth) && options.WriteToolCopy)
             {
                 Encode(Textures.ToBytes(Textures.Fit(Textures.ToFloat(basetexture), toolHeight, toolWidth)!), Path.Combine(outputDir, name + "_tool.vtf"), result, options, context, flags: Textures.FlagSrgb);
@@ -577,7 +610,8 @@ public static class MaterialBuilder
             if (tintable && extra.GetValueOrDefault("$selfillum") == "1")
                 result.Notes.Add("$selfillum breaks the $blendtintbybasealpha combo - switch the glow mode to Emissive Blend to keep the prop colourable");
             result.Vmt = Vmt.FakePbr(name, materialPath, options.Shader, options.Branch, options.Envmap, result.Stats, emitBumpmap && (normal is not null || !compute), emitPhong, emitEnvmap,
-                envmask is not null || !compute, options.Surfaceprop, tintable, tintMode, extra, mappingScale);
+                envmask is not null || !compute, options.Surfaceprop, tintable, tintMode, extra, mappingScale,
+                ScrollProxies(options, emitBumpmap && (normal is not null || !compute), result.Notes));
             result.Notes.AddRange(result.Vmt.Notes);
             if (source.GlassMaxOpacity is not null)
                 result.Notes.Add("Source 2 glass Fresnel opacity is approximated by its maximum opacity; Source 1 VertexLitGeneric has no matching opacity curve");
@@ -596,7 +630,8 @@ public static class MaterialBuilder
     }
 
     /// <summary>Transparency and glow parameters, which sit outside the standard blocks.</summary>
-    /// <remarks>An alpha-blended draw and the normal-alpha envmap mask cannot coexist, so transparency turns the latter off.</remarks>
+    /// <remarks>An alpha-blended draw and the normal-alpha envmap mask cannot coexist, so transparency turns the latter off. Tree sway
+    /// is vertex-shader only, so it rides on any VertexLitGeneric material; LightmappedGeneric brushes do not have it.</remarks>
     private static OrderedDictionary<string, string> FakeExtraParams(MaterialSource source, MaterialOptions options, string name, string materialPath, bool hasSelfillum)
     {
         var extra = new OrderedDictionary<string, string>();
@@ -612,6 +647,11 @@ public static class MaterialBuilder
         if (options.HalfLambert && options.Shader == "VertexLitGeneric") extra["$halflambert"] = "1";
         if (options.Sway is not null && options.Shader == "VertexLitGeneric")
             foreach (var (key, value) in options.Sway.Parameters()) extra[key] = value;
+        if (options.Additive) extra["$additive"] = "1";
+        if (DetailWanted(source, options))
+            foreach (var (key, value) in DetailParams(options, $"{materialPath}/{name}_detail")) extra[key] = value;
+        if (UvTransform(options) is { } transform)
+            foreach (var key in new[] { "$basetexturetransform", "$bumptransform", "$envmapmasktransform" }) extra[key] = transform;
         if (hasSelfillum)
         {
             var brightness = (source.SelfillumBrightness ?? 1.0) * (source.SelfillumOverallScale ?? 1.0);
@@ -628,6 +668,72 @@ public static class MaterialBuilder
             }
         }
         return extra;
+    }
+
+    /// <summary>Whether the material's detail texture can be ported: the feature is on, the shader is VertexLitGeneric and the map is a file.</summary>
+    /// <remarks>Modes 3 and 4 add detail normals, which Source 1 has no slot for; mode 4 still keeps its overlay colour.</remarks>
+    private static bool DetailWanted(MaterialSource source, MaterialOptions options) =>
+        options.Shader == "VertexLitGeneric" && options.DetailMode is 1 or 2 or 4 && source.Detail?.Path is not null;
+
+    /// <summary>The $detail block for an authored detail texture.</summary>
+    /// <remarks>
+    /// <para>Source 1's blend mode 0 multiplies the base by twice the detail, lerped by $detailblendfactor, which is Source 2's mod2x
+    /// exactly. Source 1 has no overlay mode; overlay equals mod2x wherever the base is darker than mid-grey, which bark, leaves and
+    /// most surfaces carrying a detail texture are, so mod2x stands in for it.</para>
+    /// <para>$detailscale is uniform, so a different V scale is approximated by U. An offset or rotation needs $detailtexturetransform,
+    /// which also breaks $treesway (a known engine bug), so a swaying material keeps the scale and drops those two.</para>
+    /// </remarks>
+    private static OrderedDictionary<string, string> DetailParams(MaterialOptions options, string texture)
+    {
+        var parameters = new OrderedDictionary<string, string>
+        {
+            ["$detail"] = texture, ["$detailscale"] = Fmt.G(options.DetailScale.U), ["$detailblendmode"] = "0",
+            ["$detailblendfactor"] = Fmt.G(Math.Round(Math.Clamp(options.DetailBlendFactor, 0.0, 1.0), 4))
+        };
+        var (offsetU, offsetV) = options.DetailOffset;
+        if (options.Sway is null && (offsetU != 0.0 || offsetV != 0.0 || options.DetailRotation != 0.0))
+            parameters["$detailtexturetransform"] = $"center 0.5 0.5 scale 1 1 rotate {Fmt.G(options.DetailRotation)} translate {Fmt.G(offsetU)} {Fmt.G(offsetV)}";
+        return parameters;
+    }
+
+    /// <summary>The authored texture-coordinate scale and offset as a Source 1 transform, or null when they are the identity.</summary>
+    /// <remarks>Source 2 computes <c>uv * scale + offset</c>, which is exactly a Source 1 transform centred on the origin with no rotation.
+    /// Model UVs reach the engine with the same orientation in both, so the values carry over unchanged. Brushes are excluded: their
+    /// transform is already spent on the Hammer texture size.</remarks>
+    private static string? UvTransform(MaterialOptions options)
+    {
+        if (options.Shader != "VertexLitGeneric") return null;
+        var ((scaleU, scaleV), (offsetU, offsetV)) = (options.TexCoordScale, options.TexCoordOffset);
+        if (scaleU == 1.0 && scaleV == 1.0 && offsetU == 0.0 && offsetV == 0.0) return null;
+        return $"center 0 0 scale {Fmt.G(scaleU)} {Fmt.G(scaleV)} rotate 0 translate {Fmt.G(offsetU)} {Fmt.G(offsetV)}";
+    }
+
+    /// <summary>TextureScroll proxies for authored texture scrolling, one per transform the material reads.</summary>
+    /// <remarks>The proxy rewrites its transform every frame as a pure translation at <c>rate</c> repeats per second along <c>angle</c>
+    /// degrees, with an optional uniform <c>texturescale</c>. An authored offset is therefore lost while scrolling, and a scale that
+    /// differs between U and V falls back to U; both cases are noted.</remarks>
+    private static List<string> ScrollProxies(MaterialOptions options, bool bumpmapped, List<string> notes)
+    {
+        var (speedU, speedV) = options.TexCoordScroll;
+        if (options.Shader != "VertexLitGeneric" || (speedU == 0.0 && speedV == 0.0)) return [];
+        var rate = Math.Sqrt(speedU * speedU + speedV * speedV);
+        var angle = Math.Atan2(speedV, speedU) * 180.0 / Math.PI;
+        var (scaleU, scaleV) = options.TexCoordScale;
+        if (scaleU != scaleV) notes.Add($"scrolling uses the U scale {Fmt.G(scaleU)} for both axes; TextureScroll only takes a uniform scale");
+        if (options.TexCoordOffset != (0.0, 0.0)) notes.Add("the texture offset is dropped while scrolling; TextureScroll writes a pure translation");
+        var lines = new List<string> { "\"Proxies\"", "{" };
+        foreach (var variable in bumpmapped ? new[] { "$basetexturetransform", "$bumptransform" } : ["$basetexturetransform"])
+        {
+            lines.Add("    \"TextureScroll\"");
+            lines.Add("    {");
+            lines.Add($"        \"texturescrollvar\" \"{variable}\"");
+            lines.Add($"        \"texturescrollrate\" \"{Fmt.G(Math.Round(rate, 5))}\"");
+            lines.Add($"        \"texturescrollangle\" \"{Fmt.G(Math.Round(angle, 3))}\"");
+            if (scaleU != 1.0) lines.Add($"        \"texturescale\" \"{Fmt.G(scaleU)}\"");
+            lines.Add("    }");
+        }
+        lines.Add("}");
+        return lines;
     }
 
     /// <summary>Whether the native emissive pass can sample the authored phase waveform.</summary>

@@ -124,7 +124,8 @@ public static partial class Vmt
     /// </remarks>
     public static VmtResult FakePbr(string materialName, string materialPath, string shader = "VertexLitGeneric", string branch = "gmod", string envmap = "env_cubemap",
         MaterialStats? stats = null, bool emitBumpmap = true, bool emitPhong = true, bool emitEnvmap = true, bool hasEnvmapMask = true, string surfaceprop = "",
-        bool tintable = false, string tintModeUsed = "off", OrderedDictionary<string, string>? extra = null, (double Across, double Down)? mappingScale = null)
+        bool tintable = false, string tintModeUsed = "off", OrderedDictionary<string, string>? extra = null, (double Across, double Down)? mappingScale = null,
+        IReadOnlyList<string>? trailer = null)
     {
         var capabilities = Capabilities(branch);
         var vertexLit = shader == "VertexLitGeneric";
@@ -201,7 +202,7 @@ public static partial class Vmt
         if (vertexLit) header.Add($"Phong tint mode: {tintModeUsed}");
         if (vertexLit && !emitBumpmap) header.Add("No $bumpmap, and no $phong with it - a prop_static using this keeps its baked lighting");
         header.AddRange(notes);
-        return new(Render(shader, parameters, header), shader, parameters, notes);
+        return new(Render(shader, parameters, header, trailer), shader, parameters, notes);
     }
 
     /// <summary>Builds the stock material that blends two brush layers by the alpha painted on a displacement.</summary>
