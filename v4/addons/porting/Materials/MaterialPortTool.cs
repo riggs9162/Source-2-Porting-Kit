@@ -23,7 +23,7 @@ public sealed class MaterialPortTool : ITool
             new("sources", "Materials", ParameterKind.Lines, Required: true, Description: "One per line: vpk:<vpk path>:<resource>.vmat_c, vpk:<vpk path>:<folder>/ for every material in a pack folder, a loose .vmat or .vmat_c, or an exported folder."),
             new("output", "Output folder", ParameterKind.Directory, Required: true, Description: "Receives the materials tree."),
             new("namespace", "Namespace", ParameterKind.Text, "ports", Description: "Folder inside materials, for example my_addon/props."),
-            new("resolution", "Maximum resolution", ParameterKind.Choice, "original", Choices: ["512", "1024", "2048", "4096", "original"]),
+            new("resolution", "Maximum resolution", ParameterKind.Choice, "original", Choices: TextureSize.Choices),
             new("tool_size", "Hammer and compile size", ParameterKind.Choice, "off", Description: "Set this to the resolution your maps were built with. The full texture is repeated to fit that size in Hammer and in game, so every brush face keeps its scale and shifts. Draw hotspot rectangles at that size.", Choices: ["off", "512", "1024", "2048", "4096"]),
             new("brush_normals", "Brush normal maps", ParameterKind.Choice, "half", Description: "Compression breaks reflections on smooth surfaces into square blocks. Half stays uncompressed at half size, which takes the same space as compressed at full size. Full is four times that. Compressed brings the blocks back.", Choices: ["half", "full", "compressed"]),
             new("vrf", "Source2Viewer-CLI", ParameterKind.File, Description: "Leave empty to use the tools.vrf setting, then PATH.")
@@ -56,7 +56,7 @@ public sealed class MaterialPortTool : ITool
         if (sources.Length == 0) throw new InvalidDataException("Name at least one material.");
         var output = Path.GetFullPath(arguments.Text("output"));
         var resolution = arguments.Text("resolution");
-        var clamp = resolution == "original" ? 0 : int.Parse(resolution, System.Globalization.CultureInfo.InvariantCulture);
+        var clamp = TextureSize.Parse(resolution);
         var toolSize = arguments.Text("tool_size") is var size && size == "off" ? 0 : int.Parse(size, System.Globalization.CultureInfo.InvariantCulture);
         var port = new PortContext(context.Host.Processes, (message, level) => context.Log(message, level == LogLevel.Info ? LogLevel.Debug : level), cancellationToken);
         var run = new Run(context, port, output, space, clamp, toolSize, Enum.Parse<NormalStorage>(arguments.Text("brush_normals"), ignoreCase: true), arguments.Text("vrf"));
@@ -108,7 +108,7 @@ public sealed class MaterialPortTool : ITool
     /// <summary>How many materials port at once.</summary>
     /// <remarks>Most of a material's time is spent waiting on the viewer or in single-threaded decoding, so several run side by side.
     /// Full-size and 4096 textures hold far more memory per material, so those runs keep fewer going.</remarks>
-    private static int Concurrency(int clamp) => Math.Clamp(Environment.ProcessorCount / 4, 1, clamp is 0 or > 2048 ? 2 : 4);
+    private static int Concurrency(int clamp) => Math.Clamp(Environment.ProcessorCount / 4, 1, clamp is 0 or -2 or > 2048 ? 2 : 4);
 
     /// <summary>Names the material an input resolves to, so one listed twice is ported once instead of twice into the same folders at the same time.</summary>
     private static string Identity(Input input) => input.Vpk is null ? Path.GetFullPath(input.Path!) : $"{Path.GetFullPath(input.Vpk)}:{input.Resource}";

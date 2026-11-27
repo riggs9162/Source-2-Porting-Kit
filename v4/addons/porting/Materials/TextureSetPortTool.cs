@@ -24,7 +24,7 @@ public sealed class TextureSetPortTool : ITool
             new("filter", "Only names containing", ParameterKind.Text, Description: "Case-insensitive. Empty builds every set."),
             new("surface", "Used on", ParameterKind.Choice, "models", Description: "Models get VertexLitGeneric with Phong. Brushes get LightmappedGeneric, uncompressed half-size normal maps and no Phong, as the Material port writes them.", Choices: ["models", "brushes"]),
             new("transparency", "Transparency", ParameterKind.Choice, "opaque", Description: "Applies to every set, because filenames say nothing about it.", Choices: ["opaque", "translucent", "alphatest"]),
-            new("resolution", "Maximum resolution", ParameterKind.Choice, "original", Choices: ["512", "1024", "2048", "4096", "original"]),
+            new("resolution", "Maximum resolution", ParameterKind.Choice, "original", Choices: TextureSize.Choices),
             new("normal_green", "Normal green channel", ParameterKind.Choice, "auto", Description: "Auto flips Source 2 and OpenGL normals into Source 1's convention and keeps a normal named _directx or _dx as it is.", Choices: ["auto", "flip", "keep"]),
             new("emit_normal", "Ship a normal map", ParameterKind.Boolean, "true", Description: "Off bakes the normal's relief into the colour instead. Static props need that, because $bumpmap and $phong throw away their baked lighting."),
             new("glow", "Use emissive maps as glow", ParameterKind.Boolean, "true", Description: "An emissive map that is black everywhere is dropped either way."),
@@ -123,7 +123,7 @@ public sealed class TextureSetPortTool : ITool
         var emitNormal = arguments.Boolean("emit_normal");
         var options = new MaterialOptions
         {
-            ClampSize = resolution == "original" ? 0 : int.Parse(resolution, CultureInfo.InvariantCulture),
+            ClampSize = TextureSize.Parse(resolution),
             SynthesizeMissingMaps = true, EmitNormal = emitNormal, BakeNormalDetail = !emitNormal, NormalGreen = arguments.Text("normal_green"),
             Translucent = transparency == "translucent", Alphatest = transparency == "alphatest"
         };

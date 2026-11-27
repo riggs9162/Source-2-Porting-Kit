@@ -36,10 +36,12 @@ public static class Textures
     }
 
     /// <summary>The height and width that fit <paramref name="maxEdge"/>, or null when the image already does.</summary>
+    /// <remarks>A negative <paramref name="maxEdge"/> divides both sides by its magnitude instead; see <see cref="TextureSize"/>.</remarks>
     /// <remarks>One definition of the downscale arithmetic, so a cap applied at load time lands on the dimensions the same cap gives later.</remarks>
     public static (int Height, int Width)? ScaledSize(int height, int width, int maxEdge)
     {
-        if (maxEdge <= 0) return null;
+        if (maxEdge == 0) return null;
+        if (maxEdge < 0) return maxEdge == -1 ? null : (Math.Max(1, (int)Math.Round(height / (double)-maxEdge)), Math.Max(1, (int)Math.Round(width / (double)-maxEdge)));
         var longEdge = Math.Max(height, width);
         if (longEdge <= maxEdge) return null;
         var scale = maxEdge / (double)longEdge;
@@ -215,7 +217,7 @@ public static class Textures
     /// <summary>Downscales a float buffer to a cap, or passes it through untouched.</summary>
     public static FloatImage? ClampFloat(FloatImage? data, int maxEdge)
     {
-        if (data is null || maxEdge <= 0) return data;
+        if (data is null || maxEdge == 0) return data;
         return ScaledSize(data.Height, data.Width, maxEdge) is var (height, width) ? Fit(data, height, width) : data;
     }
 
@@ -223,7 +225,7 @@ public static class Textures
     /// <remarks>Bilinear rather than Lanczos: this runs on already-baked masks where ringing would push values outside the 8-bit range.</remarks>
     public static ByteImage? ClampBytes(ByteImage? data, int maxEdge)
     {
-        if (data is null || maxEdge <= 0) return data;
+        if (data is null || maxEdge == 0) return data;
         if (ScaledSize(data.Height, data.Width, maxEdge) is not var (height, width)) return data;
         if (data.Channels != 4) return Resampler.Resize(data, width, height, Resampler.Filter.Bilinear);
         var rgb = Resampler.Resize(RgbOf(data), width, height, Resampler.Filter.Bilinear);

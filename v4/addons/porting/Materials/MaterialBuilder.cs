@@ -96,7 +96,7 @@ public sealed class MaterialOptions
     public bool GenerateMipmaps { get; set; } = true;
     public VtfFormat TextureFormat { get; set; } = VtfFormat.DXT5;
 
-    /// <summary>Caps the working resolution before any maths runs. Zero keeps native size.</summary>
+    /// <summary>Caps the working resolution before any maths runs. Zero keeps native size; a negative cap divides it (see <see cref="TextureSize"/>).</summary>
     public int ClampSize { get; set; }
 
     /// <summary>Per-output caps keyed color, normal, phong, envmask and selfillum; zero or absent is uncapped.</summary>
@@ -279,6 +279,7 @@ public static class MaterialBuilder
             var values = keys.Select(key => caps.GetValueOrDefault(key)).ToArray();
             outputCap = values.Any(value => value <= 0) ? 0 : values.Max();
         }
+        if (options.ClampSize < 0) return options.ClampSize;
         var bounds = new[] { outputCap, options.ClampSize }.Where(cap => cap > 0).ToArray();
         return bounds.Length > 0 ? bounds.Min() : 0;
     }
@@ -302,7 +303,7 @@ public static class MaterialBuilder
     public static LoadedMaps LoadMaps(MaterialSource source, MaterialOptions options, PortContext context)
     {
         var cap = WorkingCap(source, options);
-        if (cap > 0) context.Log($"Decoding at <={cap}px longest edge");
+        if (cap != 0) context.Log($"Decoding at {TextureSize.Describe(cap)}");
 
         FloatImage? Scalar(string role, PixelSource? value, double? constant)
         {

@@ -6,7 +6,7 @@ namespace PortingKit.Addons.Porting;
 /// <summary>Turns Source 2 models into a finished, verified Source 1 addon.</summary>
 public sealed class ModelPortTool : ITool
 {
-    private static readonly string[] Resolutions = ["512", "1024", "2048", "4096", "original"];
+    private static readonly string[] Resolutions = TextureSize.Choices;
 
     public ToolDefinition Definition { get; } = new("Model port", "Models",
         "Ports Source 2 models into a compiled Source 1 addon: props and ragdolls with their textures, skins, LODs, animations and physics. Stages are checkpointed: running a project again resumes it, adds any new models to it, and rebuilds only what changed settings affect.",
@@ -35,7 +35,7 @@ public sealed class ModelPortTool : ITool
             new("plan_only", "Only plan", ParameterKind.Boolean, "false", Description: "Writes the stage plan and report without converting anything.")
         ]);
 
-    private static int Resolution(string value) => value == "original" ? 0 : int.Parse(value, CultureInfo.InvariantCulture);
+    private static int Resolution(string value) => TextureSize.Parse(value);
 
     private static string Compiler(ToolContext context, ToolArguments arguments)
     {

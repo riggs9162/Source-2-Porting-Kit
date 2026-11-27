@@ -10,8 +10,6 @@ public sealed partial record ModelOverrides
 {
     public static readonly ModelOverrides None = new();
 
-    private static readonly int[] Sizes = [512, 1024, 2048, 4096];
-
     [GeneratedRegex("^[a-z0-9_]+$")]
     private static partial Regex SkinName();
 
@@ -21,10 +19,10 @@ public sealed partial record ModelOverrides
     /// <summary>Skins to add after the authored ones, each starting as copies of the default skin's materials.</summary>
     public IReadOnlyList<string> ExtraSkins { get; init; } = [];
 
-    /// <summary>This model's texture cap in place of the project's; zero keeps native size.</summary>
+    /// <summary>This model's texture cap in place of the project's; zero keeps native size, a negative cap divides it.</summary>
     public int? Resolution { get; init; }
 
-    /// <summary>This model's static form texture cap in place of the project's; zero keeps native size.</summary>
+    /// <summary>This model's static form texture cap in place of the project's; zero keeps native size, a negative cap divides it.</summary>
     public int? StaticResolution { get; init; }
 
     /// <summary>Whether a sequence of this name should loop.</summary>
@@ -79,10 +77,7 @@ public sealed partial record ModelOverrides
 
     private static int ParseSize(string value)
     {
-        if (value.Equals("original", StringComparison.OrdinalIgnoreCase)) return 0;
-        return int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var size) && Sizes.Contains(size)
-            ? size
-            : throw new InvalidDataException($"Texture sizes: {value} must be 512, 1024, 2048, 4096 or original");
+        return TextureSize.TryParse(value) ?? throw new InvalidDataException($"Texture sizes: {value} must be one of {string.Join(", ", TextureSize.Choices)}");
     }
 
     /// <summary>Reads the texture sizes setting: <c>model: size</c> for both forms, or <c>model: size, static size</c>.</summary>
