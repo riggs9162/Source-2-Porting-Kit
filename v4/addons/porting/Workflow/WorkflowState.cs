@@ -49,6 +49,9 @@ public sealed record WorkflowOptions
 
     public bool Install { get; init; }
     public string GmodAddons { get; init; } = "";
+
+    /// <summary>An existing addon folder to install into as it is, in place of a new <c>s2kit_</c> addon under <see cref="GmodAddons"/>.</summary>
+    public string AddonFolder { get; init; } = "";
 }
 
 /// <summary>A selected model with an extraction and output identity independent of queue order.</summary>

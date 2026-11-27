@@ -58,6 +58,16 @@ public static class PortWorkflow
                 throw new InvalidDataException("Choose a project folder outside the material input tree.");
         }
         if (!options.Install) return;
+        if (options.AddonFolder.Length > 0)
+        {
+            var folder = Path.GetFullPath(options.AddonFolder).TrimEnd(Path.DirectorySeparatorChar);
+            if (!Directory.Exists(folder)) throw new InvalidDataException("The addon folder must already exist.");
+            if (Path.GetDirectoryName(folder) is null || Path.GetFileName(folder).Equals("addons", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Choose the addon's own folder, not a drive or the addons folder that holds it.");
+            if (WorkflowPaths.Within(project, folder) || WorkflowPaths.Within(folder, project))
+                throw new InvalidDataException("Keep editable project sources outside the addon folder.");
+            return;
+        }
         if (options.GmodAddons.Length == 0 || !Path.GetFileName(Path.GetFullPath(options.GmodAddons).TrimEnd(Path.DirectorySeparatorChar)).Equals("addons", StringComparison.OrdinalIgnoreCase) || !Directory.Exists(options.GmodAddons))
             throw new InvalidDataException("Installation requires the existing GMod addons folder.");
         if (WorkflowPaths.Within(project, options.GmodAddons) || WorkflowPaths.Within(options.GmodAddons, project))
@@ -70,7 +80,7 @@ public static class PortWorkflow
     {
         return string.Join('|', options.Sources, Location(options.Project), options.Namespace, options.ModelType, Location(options.MaterialSource),
             Location(options.VrfExecutable), Location(options.Compiler), Location(options.Game), options.IncludeSourceAnimations, options.EmitNormal, options.FoliageSway, options.Resolution,
-            options.StaticVariant, options.StaticResolution, options.CreatePlayermodels, options.Install, Location(options.GmodAddons), options.LoopAnimations, options.ExtraSkins, options.TextureSizes);
+            options.StaticVariant, options.StaticResolution, options.CreatePlayermodels, options.Install, Location(options.GmodAddons), Location(options.AddonFolder), options.LoopAnimations, options.ExtraSkins, options.TextureSizes);
     }
 
     /// <summary>Stamps selected archives and companions by size and time, without walking an entire game.</summary>
@@ -195,6 +205,7 @@ public static class PortWorkflow
         Drop("extra skins", item => item.ExtraSkins, kind => kind is "native" or "static");
         Drop("texture sizes", item => item.TextureSizes, kind => kind is "materials" or "static_materials");
         Drop("addons folder", item => Location(item.GmodAddons), kind => kind == "install");
+        Drop("addon folder", item => Location(item.AddonFolder), kind => kind == "install");
         var previous = saved.Assets.ToDictionary(asset => asset.Key);
         foreach (var asset in assets.Where(asset => previous.TryGetValue(asset.Key, out var old) && old != asset))
             foreach (var key in saved.Tasks.Keys.Where(key => key.EndsWith(":" + asset.Key, StringComparison.Ordinal)).ToList())

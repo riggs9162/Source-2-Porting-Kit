@@ -30,7 +30,8 @@ public sealed class ModelPortTool : ITool
             new("game", "Compiler game folder", ParameterKind.Directory, Description: "The folder holding gameinfo.txt. Leave empty to look beside studiomdl."),
             new("vrf", "Source2Viewer-CLI", ParameterKind.File, Description: "Leave empty to use the tools.vrf setting, then PATH."),
             new("install", "Install into Garry's Mod", ParameterKind.Boolean, "false"),
-            new("gmod_addons", "Garry's Mod addons folder", ParameterKind.Directory, Description: "Required when installing."),
+            new("gmod_addons", "Garry's Mod addons folder", ParameterKind.Directory, Description: "Installing puts the port in a new s2kit_<namespace> addon here."),
+            new("addon_folder", "Install into addon folder", ParameterKind.Directory, Description: "Optional. Writes the port straight into this existing addon as it is, for example S:\\Garry's Mod Addons\\Half-Life Alyx Mounts, in place of a new s2kit_ addon. Setting it installs without the switch above. Only changed files are written, files the port does not own are never replaced, and the folder's own addon.json is left alone."),
             new("plan_only", "Only plan", ParameterKind.Boolean, "false", Description: "Writes the stage plan and report without converting anything.")
         ]);
 
@@ -63,7 +64,7 @@ public sealed class ModelPortTool : ITool
             FoliageSway = arguments.Boolean("foliage_sway"),
             Resolution = Resolution(arguments.Text("resolution")), StaticVariant = arguments.Boolean("static_variant"), StaticResolution = Resolution(arguments.Text("static_resolution")),
             CreatePlayermodels = arguments.Boolean("create_playermodels"), AnimationCache = Path.Combine(context.Host.StateDirectory, "addons", "porting", "player_animations"),
-            Install = arguments.Boolean("install"), GmodAddons = arguments.Text("gmod_addons"),
+            Install = arguments.Boolean("install") || arguments.Text("addon_folder").Length > 0, GmodAddons = arguments.Text("gmod_addons"), AddonFolder = arguments.Text("addon_folder"),
             LoopAnimations = arguments.Text("loop_animations"), ExtraSkins = arguments.Text("extra_skins"),
             TextureSizes = arguments.Text("texture_sizes")
         };

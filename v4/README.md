@@ -59,7 +59,11 @@ a project folder outside the game and a namespace such as `my_addon/props`. The
 tool sorts each model into a prop or a ragdoll, then exports it, writes editable
 sources, ports its materials, compiles it, audits the result and packages `addon/`
 in the project folder. **Install into Garry's Mod** then copies the verified files
-into your addons folder without touching files the kit does not own. A namespace
+into your addons folder without touching files the kit does not own. **Install into
+addon folder** writes the port straight into an addon you already have, such as
+`S:\Garry's Mod Addons\Half-Life Alyx Mounts`, laid out as it is: no `s2kit_` folder,
+no kit files and no new `addon.json` go in, only changed files are written, and a file
+the project did not install or that you edited since stops the install. A namespace
 ending in a model's own folder uses that folder once, for the model and its materials:
 `my_addon/props_combine` with `models/props_combine/foo` gives
 `models/my_addon/props_combine/foo.mdl`.

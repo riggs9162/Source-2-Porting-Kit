@@ -176,6 +176,7 @@ public static class AddonPackager
     /// when it last installed. Anything else is a user's edit or another addon's file, and installation stops.</remarks>
     public static IReadOnlyList<string> Install(WorkflowOptions options, PortContext context)
     {
+        if (options.AddonFolder.Length > 0) return InstallInto(options, context);
         var project = WorkflowPaths.Project(options);
         var manifest = Json.Load(Path.Combine(project, "addon-manifest.json"));
         var addons = Path.GetFullPath(options.GmodAddons).TrimEnd(Path.DirectorySeparatorChar);
@@ -238,5 +239,88 @@ public static class AddonPackager
         List<string> written = [.. inputs.Select(input => Path.Combine(destination, input.Relative)), ownedPath];
         context.Log($"Installed and verified {written.Count} files under {destination}", LogLevel.Success);
         return written;
+    }
+
+    /// <summary>Removes folders a withdrawn file leaves empty, stopping at the addon folder itself.</summary>
+    private static void PruneEmpty(string directory, string root)
+    {
+        while (WorkflowPaths.Within(directory, root) && !string.Equals(Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar), root, StringComparison.OrdinalIgnoreCase) &&
+               Directory.Exists(directory) && !Directory.EnumerateFileSystemEntries(directory).Any())
+        {
+            Directory.Delete(directory);
+            directory = Path.GetDirectoryName(directory) ?? root;
+        }
+    }
+
+    /// <summary>Installs the packaged files straight into an existing addon folder, as the folder is laid out.</summary>
+    /// <remarks>The folder is never copied or moved aside, so a large addon on a slow or failing drive costs only the
+    /// files that changed. Ownership is recorded in the project as <c>addon-install.json</c> rather than in the addon,
+    /// which keeps the addon free of kit files. An existing file is replaced only when the last install from this
+    /// project wrote exactly that content; anything else stops the install before a byte is written. The packaged
+    /// <c>addon.json</c> is never installed, so the folder keeps its own. Each file lands through a temporary
+    /// sibling and is verified, and files this project installed before but no longer ships are withdrawn.</remarks>
+    private static IReadOnlyList<string> InstallInto(WorkflowOptions options, PortContext context)
+    {
+        var project = WorkflowPaths.Project(options);
+        var manifest = Json.Load(Path.Combine(project, "addon-manifest.json"));
+        var destination = Path.GetFullPath(options.AddonFolder).TrimEnd(Path.DirectorySeparatorChar);
+        if (!Directory.Exists(destination)) throw new InvalidDataException($"The addon folder does not exist: {destination}");
+        var recordPath = Path.Combine(project, "addon-install.json");
+        var record = File.Exists(recordPath) ? Json.Load(recordPath) : new JsonObject();
+        var previous = string.Equals(record.Get("destination").Str(), destination, StringComparison.OrdinalIgnoreCase) ? record.Get("files").Obj() : [];
+        var files = new JsonObject();
+        var inputs = new List<(string Relative, string Source, string Target, string Digest, bool Current)>();
+        foreach (var (relative, value) in manifest.Get("files").Obj())
+        {
+            context.Check();
+            if (relative.Equals("addon.json", StringComparison.OrdinalIgnoreCase)) continue;
+            var digest = value.Str();
+            var path = Resources.Relative(relative);
+            var source = Path.Combine(project, "addon", path);
+            if (Digest.File(source) != digest) throw new InvalidDataException($"Packaged file changed before installation: {relative}");
+            var target = Path.Combine(destination, path);
+            if (!WorkflowPaths.Within(target, destination)) throw new InvalidDataException($"Installation target escapes its addon: {target}");
+            if (Directory.Exists(target)) throw new InvalidDataException($"Installation would replace an existing directory or linked file: {target}");
+            var current = false;
+            if (File.Exists(target))
+            {
+                if (IsLink(target)) throw new InvalidDataException($"Installation would replace an existing directory or linked file: {target}");
+                var actual = Digest.File(target);
+                current = actual == digest;
+                if (!current && previous.Get(relative).Str() != actual) throw new InvalidDataException($"Installation would overwrite a file this project did not install, or one edited since: {target}");
+            }
+            inputs.Add((relative, source, target, digest, current));
+            files[relative] = digest;
+        }
+        var changed = 0;
+        foreach (var (_, source, target, digest, current) in inputs.Where(input => !input.Current))
+        {
+            context.Check();
+            Directory.CreateDirectory(Path.GetDirectoryName(target) ?? destination);
+            var temporary = target + ".s2kit-partial";
+            File.Copy(source, temporary, true);
+            if (Digest.File(temporary) != digest)
+            {
+                File.Delete(temporary);
+                throw new InvalidDataException($"Installation verification failed: {target}");
+            }
+            File.Move(temporary, target, true);
+            changed++;
+        }
+        var withdrawn = 0;
+        foreach (var (relative, value) in previous)
+        {
+            context.Check();
+            if (files.ContainsKey(relative)) continue;
+            var target = Path.Combine(destination, Resources.Relative(relative));
+            if (!WorkflowPaths.Within(target, destination)) throw new InvalidDataException($"Previous installation path escapes its addon: {relative}");
+            if (!File.Exists(target) || IsLink(target) || Digest.File(target) != value.Str()) continue;
+            File.Delete(target);
+            PruneEmpty(Path.GetDirectoryName(target) ?? destination, destination);
+            withdrawn++;
+        }
+        Json.Save(recordPath, new JsonObject { ["version"] = 1, ["destination"] = destination, ["files"] = files });
+        context.Log($"Installed into {destination}: {changed} written, {inputs.Count - changed} already current, {withdrawn} withdrawn", LogLevel.Success);
+        return [.. inputs.Select(input => input.Target), recordPath];
     }
 }
