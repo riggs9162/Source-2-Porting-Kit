@@ -4,7 +4,6 @@ namespace PortingKit.Addons.Porting;
 public static class Dxt
 {
     private const int Pixels = 16;
-    private const int MaxThreads = 4;
 
     public static int BlockBytes(VtfFormat format) => format is VtfFormat.DXT1 or VtfFormat.DXT1_ONE_BIT_ALPHA ? 8 : 16;
 
@@ -12,13 +11,14 @@ public static class Dxt
     public static int StoredSize(VtfFormat format, int width, int height) => (width + 3) / 4 * ((height + 3) / 4) * BlockBytes(format);
 
     /// <summary>Compresses tightly packed RGBA pixels. An image that is not a whole number of blocks is first extended by repeating its edge pixels.</summary>
-    public static byte[] Compress(byte[] rgba, int width, int height, VtfFormat format, int threads = MaxThreads)
+    /// <param name="threads">The most rows of blocks to encode at once; zero or less uses every processor. Blocks are encoded independently, so the output never depends on it.</param>
+    public static byte[] Compress(byte[] rgba, int width, int height, VtfFormat format, int threads = 0)
     {
         var (pixels, paddedWidth, paddedHeight) = Pad(rgba, width, height);
         var blockBytes = BlockBytes(format);
         int across = paddedWidth / 4, down = paddedHeight / 4;
         var output = new byte[across * down * blockBytes];
-        var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(threads, 1, MaxThreads) };
+        var options = new ParallelOptions { MaxDegreeOfParallelism = Workers(threads) };
         Parallel.For(0, down, options, () => new BlockEncoder(), (row, _, encoder) =>
         {
             for (var column = 0; column < across; column++)
@@ -30,13 +30,13 @@ public static class Dxt
 
     /// <summary>Compresses only if every block decodes back to exactly these pixels, otherwise returns null as soon as one does not.</summary>
     /// <remarks>Most rich textures fail within their first blocks, so stopping there avoids encoding the rest of a chain that will be thrown away.</remarks>
-    public static byte[]? CompressExact(byte[] rgba, int width, int height, VtfFormat format, int threads = MaxThreads)
+    public static byte[]? CompressExact(byte[] rgba, int width, int height, VtfFormat format, int threads = 0)
     {
         var (pixels, paddedWidth, paddedHeight) = Pad(rgba, width, height);
         var blockBytes = BlockBytes(format);
         int across = paddedWidth / 4, down = paddedHeight / 4;
         var output = new byte[across * down * blockBytes];
-        var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(threads, 1, MaxThreads) };
+        var options = new ParallelOptions { MaxDegreeOfParallelism = Workers(threads) };
         var loop = Parallel.For(0, down, options, () => new BlockEncoder(), (row, state, encoder) =>
         {
             Span<byte> decoded = stackalloc byte[64];
@@ -53,6 +53,9 @@ public static class Dxt
         }, _ => { });
         return loop.IsCompleted ? output : null;
     }
+
+    /// <summary>The worker count for a requested thread count, where zero or less means every processor.</summary>
+    internal static int Workers(int threads) => threads > 0 ? threads : Environment.ProcessorCount;
 
     private static bool Matches(ReadOnlySpan<byte> decoded, byte[] rgba, int width, int height, int row, int column)
     {

@@ -19,13 +19,14 @@ public static class MipFilter
 
     private sealed record Axis(int[] First, int[] Count, float[] Weights, int Stride);
 
-    /// <summary>Scales tightly packed RGBA pixels, using at most <paramref name="threads"/> workers.</summary>
-    public static byte[] Resize(byte[] rgba, int inWidth, int inHeight, int outWidth, int outHeight, int threads = 4)
+    /// <summary>Scales tightly packed RGBA pixels, using at most <paramref name="threads"/> workers, or every processor when it is zero or less.</summary>
+    /// <remarks>Each output row is filtered on its own, so the result never depends on the worker count.</remarks>
+    public static byte[] Resize(byte[] rgba, int inWidth, int inHeight, int outWidth, int outHeight, int threads = 0)
     {
         if (inWidth == outWidth && inHeight == outHeight) return (byte[])rgba.Clone();
         var horizontal = Build(inWidth, outWidth);
         var vertical = Build(inHeight, outHeight);
-        var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, threads) };
+        var options = new ParallelOptions { MaxDegreeOfParallelism = Dxt.Workers(threads) };
         var output = new byte[outWidth * outHeight * 4];
         var rowLength = inWidth * Working;
         Parallel.For(0, outHeight, options, () => new Worker(vertical.Stride, rowLength, outWidth), (y, _, worker) =>
