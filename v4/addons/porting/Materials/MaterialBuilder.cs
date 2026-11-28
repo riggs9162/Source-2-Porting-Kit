@@ -251,6 +251,9 @@ public sealed class MaterialResult(string name, string materialPath, string outp
 
     public List<string> Notes { get; } = [];
 
+    /// <summary>Files still being written, in the order they were started, or null while every write finishes before the next begins.</summary>
+    internal List<(string Target, Task Work)>? Pending { get; set; }
+
     public IEnumerable<string> VtfFiles => Written.Where(path => path.EndsWith(".vtf", StringComparison.OrdinalIgnoreCase));
     public string? VmtFile => Written.FirstOrDefault(path => path.EndsWith(".vmt", StringComparison.OrdinalIgnoreCase));
 
@@ -461,11 +464,63 @@ public static class MaterialBuilder
         return options.GenerateVtf && File.Exists(Path.Combine(outputDir, name + (options.Mode == "exo" ? "_base.vtf" : "_color.vtf")));
     }
 
+    /// <summary>Writes one VTF, or starts writing it in the background while the result is collecting pending writes.</summary>
     private static void Encode(ByteImage pixels, string target, MaterialResult result, MaterialOptions options, PortContext context, VtfFormat? format = null, uint flags = 0, double? coverageReference = null)
     {
-        Textures.EncodeVtf(pixels, target, format ?? options.TextureFormat, flags, false, options.GenerateMipmaps, coverageReference);
+        var vtfFormat = format ?? options.TextureFormat;
+        if (result.Pending is { } pending)
+        {
+            result.Written.Add(target);
+            pending.Add((target, Task.Run(() => Textures.EncodeVtf(pixels, target, vtfFormat, flags, false, options.GenerateMipmaps, coverageReference))));
+            return;
+        }
+        Textures.EncodeVtf(pixels, target, vtfFormat, flags, false, options.GenerateMipmaps, coverageReference);
         result.Written.Add(target);
         context.Log($"  wrote {Path.GetFileName(target)}");
+    }
+
+    /// <summary>Records a file written on the calling thread, keeping its log line in order with any background writes.</summary>
+    private static void Wrote(string target, MaterialResult result, PortContext context)
+    {
+        result.Written.Add(target);
+        if (result.Pending is { } pending) pending.Add((target, Task.CompletedTask));
+        else context.Log($"  wrote {Path.GetFileName(target)}");
+    }
+
+    /// <summary>Waits for every background write and logs each file in the order it was started, then rethrows the first failure.</summary>
+    /// <remarks>A material's textures are independent of each other, so they encode side by side; the files are identical to writing them one at a time.</remarks>
+    private static void FinishWrites(MaterialResult result, PortContext context)
+    {
+        if (result.Pending is not { } pending) return;
+        result.Pending = null;
+        Exception? failure = null;
+        foreach (var (target, work) in pending)
+        {
+            try
+            {
+                work.GetAwaiter().GetResult();
+                context.Log($"  wrote {Path.GetFileName(target)}");
+            }
+            catch (Exception exception)
+            {
+                failure ??= exception;
+            }
+        }
+        if (failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
+    }
+
+    /// <summary>Waits out any background writes a failed build left running, so no file is still being written once the build has returned.</summary>
+    private static void AbandonWrites(MaterialResult result)
+    {
+        if (result.Pending is not { } pending) return;
+        result.Pending = null;
+        try
+        {
+            Task.WaitAll([.. pending.Select(item => item.Work)]);
+        }
+        catch (AggregateException)
+        {
+        }
     }
 
     private static void EncodeNormal(ByteImage pixels, string target, MaterialResult result, MaterialOptions options, PortContext context)
@@ -607,47 +662,55 @@ public static class MaterialBuilder
         }
         else context.Log("VTF generation off - writing the VMT only");
         context.Check();
-        if (options.GenerateVtf && basetexture is not null)
+        result.Pending = [];
+        try
         {
-            Directory.CreateDirectory(outputDir);
-            Encode(ApplyOutputCap(basetexture, "color", options, context), Path.Combine(outputDir, name + "_color.vtf"), result, options, context, flags: Textures.FlagSrgb,
-                coverageReference: options.Alphatest && !options.Translucent ? options.AlphatestReference : null);
-            if (DetailWanted(source, options) && Textures.LoadRgba(source.Detail!.Path, options.ClampSize) is { } detail)
-                Encode(Textures.ToBytes(detail), Path.Combine(outputDir, name + "_detail.vtf"), result, options, context);
-            if (toolDimensions is var (toolHeight, toolWidth) && options.WriteToolCopy)
+            if (options.GenerateVtf && basetexture is not null)
             {
-                Encode(Textures.ToBytes(Textures.Fit(Textures.ToFloat(basetexture), toolHeight, toolWidth)!), Path.Combine(outputDir, name + "_tool.vtf"), result, options, context, flags: Textures.FlagSrgb);
-                result.ToolTexture = $"{materialPath}/{name}_tool";
+                Directory.CreateDirectory(outputDir);
+                Encode(ApplyOutputCap(basetexture, "color", options, context), Path.Combine(outputDir, name + "_color.vtf"), result, options, context, flags: Textures.FlagSrgb,
+                    coverageReference: options.Alphatest && !options.Translucent ? options.AlphatestReference : null);
+                if (DetailWanted(source, options) && Textures.LoadRgba(source.Detail!.Path, options.ClampSize) is { } detail)
+                    Encode(Textures.ToBytes(detail), Path.Combine(outputDir, name + "_detail.vtf"), result, options, context);
+                if (toolDimensions is var (toolHeight, toolWidth) && options.WriteToolCopy)
+                {
+                    Encode(Textures.ToBytes(Textures.Fit(Textures.ToFloat(basetexture), toolHeight, toolWidth)!), Path.Combine(outputDir, name + "_tool.vtf"), result, options, context, flags: Textures.FlagSrgb);
+                    result.ToolTexture = $"{materialPath}/{name}_tool";
+                }
+                if (normal is not null) EncodeNormal(ApplyOutputCap(normal, "normal", options, context), Path.Combine(outputDir, name + "_normal.vtf"), result, options, context);
+                if (phong is not null) Encode(ApplyOutputCap(phong, "phong", options, context), Path.Combine(outputDir, name + "_phong.vtf"), result, options, context);
+                if (selfillum is not null)
+                {
+                    Encode(ApplyOutputCap(selfillum, "selfillum", options, context), Path.Combine(outputDir, name + "_selfillum.vtf"), result, options, context, flags: Textures.FlagSrgb);
+                    if (HasSelfillumFlow(source, options)) BuildSelfillumFlow(source, outputDir, name, result, options, context);
+                }
             }
-            if (normal is not null) EncodeNormal(ApplyOutputCap(normal, "normal", options, context), Path.Combine(outputDir, name + "_normal.vtf"), result, options, context);
-            if (phong is not null) Encode(ApplyOutputCap(phong, "phong", options, context), Path.Combine(outputDir, name + "_phong.vtf"), result, options, context);
-            if (selfillum is not null)
+            if (options.GenerateVmt)
             {
-                Encode(ApplyOutputCap(selfillum, "selfillum", options, context), Path.Combine(outputDir, name + "_selfillum.vtf"), result, options, context, flags: Textures.FlagSrgb);
-                if (HasSelfillumFlow(source, options)) BuildSelfillumFlow(source, outputDir, name, result, options, context);
+                context.Check();
+                var extra = FakeExtraParams(source, options, name, materialPath, compute ? selfillum is not null : source.Has("selfillum"));
+                if (tintable && extra.GetValueOrDefault("$selfillum") == "1")
+                    result.Notes.Add("$selfillum breaks the $blendtintbybasealpha combo - switch the glow mode to Emissive Blend to keep the prop colourable");
+                result.Vmt = Vmt.FakePbr(name, materialPath, options.Shader, options.Branch, options.Envmap, result.Stats, emitBumpmap && (normal is not null || !compute), emitPhong, emitEnvmap,
+                    envmask is not null || !compute, options.Surfaceprop, tintable, tintMode, extra, mappingScale,
+                    ScrollProxies(options, emitBumpmap && (normal is not null || !compute), result.Notes));
+                result.Notes.AddRange(result.Vmt.Notes);
+                if (source.GlassMaxOpacity is not null)
+                    result.Notes.Add("Source 2 glass Fresnel opacity is approximated by its maximum opacity; Source 1 VertexLitGeneric has no matching opacity curve");
+                if (HasSelfillumFlow(source, options))
+                    result.Notes.Add("Source 2 self-illumination uses its authored phase, waveform, flow speed and tint through the native EmissiveBlend pass");
+                Wrote(result.Vmt.Write(Path.Combine(outputDir, name + ".vmt")), result, context);
             }
+            if (options.GenerateVtf && basetexture is not null && envmask is not null)
+            {
+                if (options.GenerateVmt ? result.Vmt!.Params.ContainsKey("$envmapmask") : !maskInNormal) Encode(ApplyOutputCap(envmask, "envmask", options, context), Path.Combine(outputDir, name + "_envmask.vtf"), result, options, context);
+                else result.Dropped.Add(("envmask", "nothing in the material reads a separate mask"));
+            }
+            FinishWrites(result, context);
         }
-        if (options.GenerateVmt)
+        finally
         {
-            context.Check();
-            var extra = FakeExtraParams(source, options, name, materialPath, compute ? selfillum is not null : source.Has("selfillum"));
-            if (tintable && extra.GetValueOrDefault("$selfillum") == "1")
-                result.Notes.Add("$selfillum breaks the $blendtintbybasealpha combo - switch the glow mode to Emissive Blend to keep the prop colourable");
-            result.Vmt = Vmt.FakePbr(name, materialPath, options.Shader, options.Branch, options.Envmap, result.Stats, emitBumpmap && (normal is not null || !compute), emitPhong, emitEnvmap,
-                envmask is not null || !compute, options.Surfaceprop, tintable, tintMode, extra, mappingScale,
-                ScrollProxies(options, emitBumpmap && (normal is not null || !compute), result.Notes));
-            result.Notes.AddRange(result.Vmt.Notes);
-            if (source.GlassMaxOpacity is not null)
-                result.Notes.Add("Source 2 glass Fresnel opacity is approximated by its maximum opacity; Source 1 VertexLitGeneric has no matching opacity curve");
-            if (HasSelfillumFlow(source, options))
-                result.Notes.Add("Source 2 self-illumination uses its authored phase, waveform, flow speed and tint through the native EmissiveBlend pass");
-            result.Written.Add(result.Vmt.Write(Path.Combine(outputDir, name + ".vmt")));
-            context.Log($"  wrote {name}.vmt");
-        }
-        if (options.GenerateVtf && basetexture is not null && envmask is not null)
-        {
-            if (options.GenerateVmt ? result.Vmt!.Params.ContainsKey("$envmapmask") : !maskInNormal) Encode(ApplyOutputCap(envmask, "envmask", options, context), Path.Combine(outputDir, name + "_envmask.vtf"), result, options, context);
-            else result.Dropped.Add(("envmask", "nothing in the material reads a separate mask"));
+            AbandonWrites(result);
         }
         foreach (var (what, why) in result.Dropped) context.Log($"  skipped {what}: {why}");
         return result;
