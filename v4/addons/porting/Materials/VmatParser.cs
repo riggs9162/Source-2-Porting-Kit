@@ -318,6 +318,8 @@ public static partial class VmatParser
     private static bool Absolute(string path) => System.IO.Path.IsPathFullyQualified(path) || path.StartsWith('/');
 
     /// <summary>Resolves an authored path, or an unambiguous decoded VRF hash-name copy of it.</summary>
+    /// <remarks>A material source exported straight from a pack holds the <c>materials</c> folder's contents at its root,
+    /// so an authored <c>materials/...</c> path is also tried with that first folder dropped.</remarks>
     private static string? Resolve(string? raw, string vmatPath, string? textureRoot, List<string> warnings)
     {
         if (string.IsNullOrEmpty(raw)) return null;
@@ -328,6 +330,11 @@ public static partial class VmatParser
         var rooted = Absolute(requested);
         if (!rooted && textureRoot is not null) candidate = System.IO.Path.Combine(textureRoot, requested);
         if (File.Exists(candidate)) return candidate;
+        if (!rooted && textureRoot is not null && requested.StartsWith("materials/", StringComparison.OrdinalIgnoreCase))
+        {
+            var underRoot = System.IO.Path.Combine(textureRoot, requested["materials/".Length..]);
+            if (File.Exists(underRoot)) return underRoot;
+        }
         var name = requested[(requested.LastIndexOf('/') + 1)..];
         var vmatFolder = System.IO.Path.GetDirectoryName(vmatPath) ?? "";
         var local = System.IO.Path.Combine(vmatFolder, name);
