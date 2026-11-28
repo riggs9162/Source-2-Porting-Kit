@@ -12,6 +12,14 @@ public sealed class MapConversionInputs
     public required Func<string, string?> Particle { get; init; }
     public required IReadOnlyDictionary<string, Bounds> BrushBounds { get; init; }
     public string RopeMaterial { get; init; } = "cable/cable.vmt";
+
+    /// <summary>The fog's colour as <c>r g b</c>, measured from the sky's horizon; empty falls back to the fog texture's name.</summary>
+    public string FogColor { get; init; } = "";
+
+    /// <summary>Keeps only what draws or lights the scene: lights, cubemaps, the master fog, ropes and particles. Logic,
+    /// sounds, triggers, teleports, fades, player starts and scripted props are left out, and lights lose their names so
+    /// VRAD bakes them all into the map's one light style.</summary>
+    public bool SceneOnly { get; init; }
     public List<string> Notes { get; } = [];
 }
 
@@ -29,6 +37,14 @@ public sealed class MapConversionInputs
 /// </remarks>
 public static class MapEntities
 {
+    /// <summary>Calibration against Half-Life: Alyx's own render of its menu scene, matched in Mallet's lighting preview.
+    /// An ortho light's brightness reads as five times what the same number means for a point light, the sky's bounce
+    /// colour lights about a quarter as much as its value suggests, and the fog, which Source 2 shades with the sky and
+    /// then exposes, lands at 85 percent of the sky's horizon colour.</summary>
+    private const double OrthoBrightness = 0.2;
+    private const double AmbientBrightness = 0.26;
+    public const double FogBrightness = 0.85;
+
     private static readonly HashSet<string> Dropped = new(StringComparer.OrdinalIgnoreCase)
     {
         "env_volumetric_fog_volume", "env_volumetric_fog_controller", "post_processing_volume", "env_spherical_vignette", "save_photogrammetry_anchor",
@@ -59,8 +75,30 @@ public static class MapEntities
         }
         foreach (var entity in result.Where(entity => faded.Contains(entity.Get("targetname")))) entity.Set("rendermode", "1");
         result.AddRange(Cubemaps(entities));
-        result.AddRange(Fog(entities));
-        return result;
+        result.AddRange(Fog(entities, inputs.FogColor));
+        return inputs.SceneOnly ? Scene(result, inputs) : result;
+    }
+
+    private static readonly HashSet<string> SceneClasses = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "light", "light_spot", "light_environment", "env_cubemap", "env_fog_controller", "move_rope", "keyframe_rope", "info_particle_system"
+    };
+
+    private static readonly HashSet<string> LightClasses = new(StringComparer.OrdinalIgnoreCase) { "light", "light_spot", "light_environment" };
+
+    private static List<VmfEntity> Scene(List<VmfEntity> entities, MapConversionInputs inputs)
+    {
+        var kept = entities.Where(entity => SceneClasses.Contains(entity.ClassName))
+            .Where(entity => entity.ClassName != "env_fog_controller" || entity.Get("fogenable") == "1").ToList();
+        foreach (var entity in kept)
+        {
+            entity.Outputs.Clear();
+            if (LightClasses.Contains(entity.ClassName) || entity.ClassName is "env_fog_controller" or "info_particle_system")
+                entity.Keys.RemoveAll(pair => pair.Key.Equals("targetname", StringComparison.OrdinalIgnoreCase));
+            if (LightClasses.Contains(entity.ClassName)) entity.Keys.RemoveAll(pair => pair.Key.Equals("spawnflags", StringComparison.OrdinalIgnoreCase));
+        }
+        inputs.Notes.Add($"Scene only: kept {kept.Count} of {entities.Count} converted entities (lights, cubemaps, fog, ropes and particles)");
+        return kept;
     }
 
     private static List<VmfEntity> ConvertOne(MapEntity entity, MapConversionInputs inputs)
@@ -124,19 +162,34 @@ public static class MapEntities
 
     private static string Rgb(double[] color) => string.Join(' ', color.Take(3).Select(value => Math.Round(value).ToString(CultureInfo.InvariantCulture)));
 
-    private static string LightValue(MapEntity entity)
+    /// <summary>The <c>_light</c> value: colour, and the Alyx brightness times 255.</summary>
+    /// <remarks>VRAD rescales an attenuated light so its value is the brightness 100 units away, multiplying by the
+    /// attenuation there. Source 2 applies the raw falloff, so an attenuated light's brightness is divided by that same
+    /// attenuation, 100 for a linear light and 10000 for a quadratic one, to land on the same radiance.</remarks>
+    private static string LightValue(MapEntity entity, bool attenuated)
     {
         var color = entity.Color("color", [255, 255, 255]);
         var brightness = Math.Max(0, entity.Number("brightness", 1)) * 255;
+        if (entity.ClassName.Equals("light_ortho", StringComparison.OrdinalIgnoreCase)) brightness *= OrthoBrightness;
+        if (attenuated)
+        {
+            var (constant, linear, quadratic) = Attenuation(entity);
+            brightness /= Math.Max(1, constant + linear * 100 + quadratic * 10000);
+        }
         return $"{Rgb(color)} {Vmf.Number(brightness)}";
+    }
+
+    private static (double Constant, double Linear, double Quadratic) Attenuation(MapEntity entity)
+    {
+        var linear = entity.Number("attenuation1", 0);
+        var quadratic = entity.Number("attenuation2", 0);
+        return (linear == 0 && quadratic == 0 ? 1 : entity.Number("attenuation0", 0), linear, quadratic);
     }
 
     /// <summary>Copies the falloff: Alyx's constant, linear and quadratic weights and its range, which VRAD reads as a hard cut-off.</summary>
     private static VmfEntity Falloff(VmfEntity light, MapEntity entity)
     {
-        var linear = entity.Number("attenuation1", 0);
-        var quadratic = entity.Number("attenuation2", 0);
-        var constant = linear == 0 && quadratic == 0 ? 1 : entity.Number("attenuation0", 0);
+        var (constant, linear, quadratic) = Attenuation(entity);
         light.Set("_constant_attn", constant).Set("_linear_attn", linear).Set("_quadratic_attn", quadratic);
         light.Set("_fifty_percent_distance", "0").Set("_zero_percent_distance", "0");
         if (entity.Number("range") > 0) light.Set("_distance", entity.Number("range"));
@@ -145,22 +198,25 @@ public static class MapEntities
 
     private static VmfEntity Light(VmfEntity light, MapEntity entity, MapConversionInputs inputs)
     {
-        light.Set("_light", LightValue(entity)).Set("_lightHDR", "-1 -1 -1 1").Set("_lightscaleHDR", "1").Set("style", "0");
+        light.Set("_light", LightValue(entity, true)).Set("_lightHDR", "-1 -1 -1 1").Set("_lightscaleHDR", "1").Set("style", "0");
         if (!entity.Flag("enabled", true)) light.Set("spawnflags", "1");
         return Falloff(light, entity);
     }
 
     private static VmfEntity Spot(VmfEntity light, MapEntity entity, MapConversionInputs inputs)
     {
-        var forward = Basis.FromAngles(entity.Vector("angles")).Forward;
+        var precomputed = EntityLump.Numbers(entity.Get("precomputedirection"));
+        var forward = precomputed.Length == 3 ? new V3(precomputed[0], precomputed[1], precomputed[2]).Normalized() : Basis.FromAngles(entity.Vector("angles")).Forward;
         var pitch = Fmt.Degrees(Math.Atan2(-forward.Z, Math.Sqrt(forward.X * forward.X + forward.Y * forward.Y)));
         var yaw = Fmt.Degrees(Math.Atan2(forward.Y, forward.X));
         light.Set("angles", new V3(pitch, yaw, 0)).Set("pitch", -pitch);
-        light.Set("_light", LightValue(entity)).Set("_lightHDR", "-1 -1 -1 1").Set("_lightscaleHDR", "1").Set("style", "0");
-        if (entity.ClassName.Equals("light_ortho", StringComparison.OrdinalIgnoreCase))
+        var ortho = entity.ClassName.Equals("light_ortho", StringComparison.OrdinalIgnoreCase);
+        light.Set("_light", LightValue(entity, !ortho)).Set("_lightHDR", "-1 -1 -1 1").Set("_lightscaleHDR", "1").Set("style", "0");
+        if (ortho)
         {
-            inputs.Notes.Add($"light_ortho at {Vmf.Vector(entity.Vector("origin"))} became a wide spot light with no falloff: Source 1 has no boxed directional light");
-            light.Set("_inner_cone", "70").Set("_cone", "80").Set("_exponent", "0");
+            inputs.Notes.Add($"light_ortho at {Vmf.Vector(entity.Vector("origin"))} became a spot light with no falloff, its cone the width of the ortho box: Source 1 has no boxed directional light");
+            var (outer, inner) = OrthoCone(entity);
+            light.Set("_inner_cone", Math.Round(inner)).Set("_cone", Math.Round(outer)).Set("_exponent", "0");
             light.Set("_constant_attn", "1").Set("_linear_attn", "0").Set("_quadratic_attn", "0");
             if (entity.Number("range") > 0) light.Set("_distance", entity.Number("range"));
         }
@@ -173,13 +229,24 @@ public static class MapEntities
         return light;
     }
 
+    /// <summary>The spot cone that covers an ortho light's box where it lands: half its larger side over the middle of the
+    /// range it was baked for, with a soft inner cone like the box's soft cookie.</summary>
+    private static (double Outer, double Inner) OrthoCone(MapEntity entity)
+    {
+        var half = Math.Max(entity.Number("ortholightwidth", 512), entity.Number("ortholightheight", 512)) / 2;
+        var near = entity.Number("precomputedminrange", 0);
+        var far = entity.Number("precomputedmaxrange", entity.Number("range", 1000));
+        var outer = Math.Clamp(Fmt.Degrees(Math.Atan2(half, Math.Max(1, (near + far) / 2))), 5, 85);
+        return (outer, outer * 0.7);
+    }
+
     private static VmfEntity Sun(VmfEntity sun, MapEntity entity)
     {
         var forward = Basis.FromAngles(entity.Vector("angles")).Forward;
         var pitch = Fmt.Degrees(Math.Atan2(-forward.Z, Math.Sqrt(forward.X * forward.X + forward.Y * forward.Y)));
         var yaw = Fmt.Degrees(Math.Atan2(forward.Y, forward.X));
         var ambient = entity.Color("skyambientbounce", [0, 0, 0]);
-        return sun.Set("angles", new V3(0, yaw, 0)).Set("pitch", -pitch).Set("_light", LightValue(entity)).Set("_ambient", $"{Rgb(ambient)} {Vmf.Number(255 * entity.Number("bouncescale", 1))}")
+        return sun.Set("angles", new V3(0, yaw, 0)).Set("pitch", -pitch).Set("_light", LightValue(entity, false)).Set("_ambient", $"{Rgb(ambient)} {Vmf.Number(255 * entity.Number("bouncescale", 1) * AmbientBrightness)}")
             .Set("_lightHDR", "-1 -1 -1 1").Set("_ambientHDR", "-1 -1 -1 1").Set("_lightscaleHDR", "1").Set("_AmbientScaleHDR", "1").Set("SunSpreadAngle", "0");
     }
 
@@ -290,18 +357,21 @@ public static class MapEntities
             .Select(entity => new VmfEntity("env_cubemap").Set("origin", entity.Vector("origin")).Set("cubemapsize", "0"));
 
     /// <summary>Alyx's cubemap fog becomes a Source 1 fog controller with the same start and end distances.</summary>
-    /// <remarks>The fog's colour comes from a sky cube texture in Source 2; the menu's is plain white. The first enabled
+    /// <remarks>Source 2 colours cubemap fog with a sky cube texture, so the colour is the sky's horizon when the sky's
+    /// faces could be read, and otherwise white for the menu's white sky. Source 2's height falloff keeps fog off the
+    /// nearest ground, so the fog starts no closer than a tenth of its end distance. The first enabled
     /// fog is the map's master, and named fogs stay switchable through the TurnOn and TurnOff inputs their relays send.</remarks>
-    private static IEnumerable<VmfEntity> Fog(IReadOnlyList<MapEntity> entities)
+    private static IEnumerable<VmfEntity> Fog(IReadOnlyList<MapEntity> entities, string measured)
     {
         var fogs = entities.Where(entity => entity.ClassName == "env_cubemap_fog").ToList();
         var master = fogs.FirstOrDefault(entity => !entity.Flag("StartDisabled")) ?? fogs.FirstOrDefault(entity => Name(entity.Get("targetname")).Contains("startup")) ?? fogs.FirstOrDefault();
         foreach (var fog in fogs)
         {
-            var color = fog.Get("cubemapfogtexture").Contains("white", StringComparison.OrdinalIgnoreCase) ? "255 255 255" : "128 128 128";
+            var color = measured.Length > 0 ? measured : fog.Get("cubemapfogtexture").Contains("white", StringComparison.OrdinalIgnoreCase) ? "255 255 255" : "128 128 128";
             yield return new VmfEntity("env_fog_controller").Set("targetname", Name(fog.Get("targetname"))).Set("origin", fog.Vector("origin"))
                 .Set("fogenable", fog == master ? "1" : "0").Set("fogblend", "0").Set("fogcolor", color).Set("fogcolor2", color)
-                .Set("fogstart", fog.Number("cubemapfogstartdistance", 0)).Set("fogend", fog.Number("cubemapfogenddistance", 4000)).Set("fogmaxdensity", "1")
+                .Set("fogstart", Math.Max(fog.Number("cubemapfogstartdistance", 0), fog.Number("cubemapfogenddistance", 4000) / 10))
+                .Set("fogend", fog.Number("cubemapfogenddistance", 4000)).Set("fogmaxdensity", "1")
                 .Set("farz", "-1").Set("foglerptime", "1").Set("spawnflags", fog == master ? "1" : "0");
         }
     }

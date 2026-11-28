@@ -36,6 +36,7 @@ public sealed partial class MapPortTool : ITool
             new("gmod_addons", "Garry's Mod addons folder", ParameterKind.Directory, Description: "Optional. Installs the finished addon here, so the map compiles and loads with its content."),
             new("addon_name", "Addon folder name", ParameterKind.Text, Description: "The installed addon's folder. Leave empty to use the map name."),
             new("parallel", "Models at once", ParameterKind.Integer, "3", Minimum: 1, Maximum: 16),
+            new("scene_only", "Scene only", ParameterKind.Boolean, "false", Description: "Keeps only the scene and its lighting: world and props, lights, cubemaps, the fog, ropes and particles. Logic, sounds, triggers, teleports, fades, player starts and scripted props are left out."),
             new("port_models", "Port the models", ParameterKind.Boolean, "true", Description: "Off rewrites the VMF, particles and addon from the models this project already holds, without running the Model port. Rebuilding the kit makes the Model port redo every model, so this keeps entity and particle changes quick.")
         ]);
 
@@ -147,7 +148,12 @@ public sealed partial class MapPortTool : ITool
         var particles = await ParticleAssets.PortAsync(vrf, [map.Pack, map.GamePack, map.CorePack], effects, mapName, space, Math.Min(resolution > 0 ? resolution : 1024, 1024), work, addon, notes, port);
         foreach (var parts in KeyValues.Lines(arguments.Text("particles")).Select(line => line.Split('=', 2)).Where(parts => parts.Length == 2))
             particles[parts[0].Trim()] = parts[1].Trim();
-        var inputs = new MapConversionInputs { Model = Cached, Particle = effect => particles.GetValueOrDefault(effect), BrushBounds = brushBounds };
+        var skyname = Sky(arguments, entities);
+        var inputs = new MapConversionInputs
+        {
+            Model = Cached, Particle = effect => particles.GetValueOrDefault(effect), BrushBounds = brushBounds,
+            FogColor = HorizonColor(arguments.Text("sky_folder"), skyname), SceneOnly = arguments.Boolean("scene_only")
+        };
         var vmfEntities = new List<VmfEntity>();
         var extent = new Bounds();
         var index = 0;
@@ -190,7 +196,7 @@ public sealed partial class MapPortTool : ITool
             if (EntityLump.Numbers(entity.Get("origin")) is [var x, var y, var z]) extent.Add(new V3(x, y, z));
         vmfEntities.AddRange(converted);
 
-        var world = new VmfEntity("worldspawn").Set("mapversion", "1").Set("skyname", Sky(arguments, entities)).Set("maxpropscreenwidth", "-1").Set("detailvbsp", "detail.vbsp")
+        var world = new VmfEntity("worldspawn").Set("mapversion", "1").Set("skyname", skyname).Set("maxpropscreenwidth", "-1").Set("detailvbsp", "detail.vbsp")
             .Set("detailmaterial", "detail/detailsprites").Set("comment", $"Ported from {map.Resource} by the Source 2 Porting Kit");
         if (extent.Empty) throw new InvalidDataException("Nothing in the map could be placed, so there is nothing to seal");
         var margin = new V3(256, 256, 256);
@@ -252,6 +258,35 @@ public sealed partial class MapPortTool : ITool
         if (chosen.Length > 0) return chosen;
         var sky = entities.FirstOrDefault(entity => entity.ClassName == "env_sky")?.Get("skyname") ?? entities.FirstOrDefault(entity => entity.ClassName == "worldspawn")?.Get("skyname") ?? "";
         return sky.Length > 0 ? "hlvr_" + Path.GetFileNameWithoutExtension(sky) : "sky_day01_01";
+    }
+
+    /// <summary>The average colour of a sky's four side faces, as gamma-space <c>r g b</c> for a fog controller, scaled
+    /// by the calibrated fog brightness.</summary>
+    /// <remarks>Reads the HDR faces hlvr_skies builds, BGRA8888 with linear value <c>rgb * alpha * 8</c>, where Source 2's
+    /// cubemap fog samples the same sky. Empty when the faces are not there.</remarks>
+    private static string HorizonColor(string folder, string skyname)
+    {
+        if (folder.Length == 0) return "";
+        var sums = new double[3];
+        var count = 0L;
+        foreach (var face in new[] { "ft", "bk", "lf", "rt" })
+        {
+            var path = Path.Combine(folder, "materials", "skybox", $"{skyname}_hdr{face}.vtf");
+            if (!File.Exists(path)) return "";
+            var texture = Vtf.Read(path);
+            if (texture.Format != VtfFormat.BGRA8888 || texture.Mips.Count == 0) return "";
+            var pixels = texture.Mips.MaxBy(mip => mip.Length)!;
+            for (var at = 0; at + 3 < pixels.Length; at += 4)
+            {
+                var scale = pixels[at + 3] / 255.0 * 8 / 255.0;
+                sums[0] += pixels[at + 2] * scale;
+                sums[1] += pixels[at + 1] * scale;
+                sums[2] += pixels[at] * scale;
+                count++;
+            }
+        }
+        if (count == 0) return "";
+        return string.Join(' ', sums.Select(sum => Math.Round(255 * MapEntities.FogBrightness * Math.Pow(Math.Clamp(sum / count, 0, 1), 1 / 2.2)).ToString(System.Globalization.CultureInfo.InvariantCulture)));
     }
 
     private static void CopySky(string folder, string skyname, string addon, List<string> notes)
