@@ -95,6 +95,16 @@ public static partial class TextureSets
     [GeneratedRegex(@"[\s._\-]+")]
     private static partial Regex Separators();
 
+    [GeneratedRegex("^(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{6,}$", RegexOptions.IgnoreCase)]
+    private static partial Regex HashToken();
+
+    /// <summary>Whether a filename token is a content hash rather than part of the asset's name.</summary>
+    /// <remarks>Source 2 Viewer names a texture that one channel was split out of after the compiled resource, so the roughness and
+    /// metal of <c>combine_lock01</c> arrive as <c>combine_lock01_c2dc8ec_rough</c> and <c>combine_lock01_db1e9f58_metal</c>. Kept, those
+    /// hashes make every map its own set and the colour loses its specular inputs. A hash needs six or more hex characters mixing digits
+    /// and letters, so plain words such as <c>facade</c> and numbers such as <c>202401</c> stay part of the name.</remarks>
+    private static bool IsHash(string token) => HashToken().IsMatch(token);
+
     private static string[] Split(string stem) => Separators().Split(stem).Where(token => token.Length > 0).ToArray();
 
     private static HashSet<string> Tokens(string path) => [.. Split(Path.GetFileNameWithoutExtension(path)).Select(token => token.ToLowerInvariant())];
@@ -102,7 +112,7 @@ public static partial class TextureSets
     /// <summary>Reduces a filename stem to its grouping key and the material name it produces.</summary>
     public static (string Key, string Name) AssetKey(string stem)
     {
-        var kept = Split(stem).Where(token => !Droppable.Contains(token.ToLowerInvariant())).ToArray();
+        var kept = Split(stem).Where(token => !Droppable.Contains(token.ToLowerInvariant()) && !IsHash(token)).ToArray();
         if (kept.Length == 0) return (stem.ToLowerInvariant(), stem);
         return (string.Join('_', kept).ToLowerInvariant(), string.Join('_', kept));
     }
