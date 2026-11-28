@@ -28,7 +28,7 @@ public static partial class SemanticMaterials
     /// <summary>Shaders whose flat default normal and white default ambient occlusion read as the standard neutral maps.</summary>
     /// <remarks>The glass shaders sample the same tangent-space normal and occlusion inputs as vr_complex, so their builtin
     /// defaults are equally neutral once the pixels are verified.</remarks>
-    private static readonly string[] NeutralDefaultShaders = ["vr_complex.vfx", "vr_simple.vfx", "vr_glass.vfx", "vr_glass_markable.vfx"];
+    private static readonly string[] NeutralDefaultShaders = ["vr_complex.vfx", "vr_simple.vfx", "vr_glass.vfx", "vr_glass_markable.vfx", "vr_tarps.vfx"];
 
     private static string Stem(string path)
     {
@@ -114,7 +114,7 @@ public static partial class SemanticMaterials
 
     /// <summary>Selects documented channels only after verifying builtin neutral or monochrome waveform pixels.</summary>
     /// <remarks>The flat default normal is exported with alpha 128 by some Source 2 Viewer releases and as plain RGB, read as alpha 255, by
-    /// others; both are the same neutral normal.</remarks>
+    /// others; both are the same neutral normal. The default metal map is black, a non-metal surface, exactly as a metalness of zero.</remarks>
     private static JsonObject WriteDefaults(string directory, JsonObject defaults)
     {
         var proof = new JsonObject();
@@ -153,6 +153,11 @@ public static partial class SemanticMaterials
                 selected = new ByteImage(size.Height, size.Width, 3, ExtractChannels(pixels, pixelCount, 3));
             }
             else if (role == "ao" && basename == "default_ao.tga" && NeutralDefaultShaders.Contains(shader) && allWhite)
+            {
+                channels = "R";
+                selected = new ByteImage(size.Height, size.Width, 1, ExtractChannels(pixels, pixelCount, 1));
+            }
+            else if (role == "metallic" && basename == "default_metal.tga" && NeutralDefaultShaders.Contains(shader) && blackRgb && alpha255)
             {
                 channels = "R";
                 selected = new ByteImage(size.Height, size.Width, 1, ExtractChannels(pixels, pixelCount, 1));
