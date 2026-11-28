@@ -176,7 +176,9 @@ in `<project>/addon/mapsrc/` and an addon holding everything it uses:
   hlvr_skies. Soundscapes come from **Sounds > Soundscape port**; give its output folder in
   **Extra content** to merge it in.
 
-A sky shell seals the map around everything placed. `map-report.md` in the project lists
+A sky shell seals the map around everything placed. A small hidden brush sits under the scene so VRAD
+writes lightmaps; without one the map has none, Source keeps it in LDR even with HDR on, and
+dynamic props get no world lights. `map-report.md` in the project lists
 everything dropped or approximated. Set **Garry's Mod addons folder** to install the addon,
 which the compilers need to find the models. Turn on **Scene only** to keep just the scene and its lighting, without logic, sounds,
 triggers or scripted props. Turn off **Port the models** to rewrite only the

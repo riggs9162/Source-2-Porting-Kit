@@ -40,6 +40,12 @@ public sealed partial class MapPortTool : ITool
             new("port_models", "Port the models", ParameterKind.Boolean, "true", Description: "Off rewrites the VMF, particles and addon from the models this project already holds, without running the Model port. Rebuilding the kit makes the Model port redo every model, so this keeps entity and particle changes quick.")
         ]);
 
+    /// <summary>A plain lightmapped material every Source 1 game ships, for the hidden lighting anchor.</summary>
+    /// <remarks>A ported map is all static props inside a sky shell, so it has no lightmapped faces. Source only turns on
+    /// HDR for a map with HDR lightmaps, and VRAD then also leaves the LDR world-light list empty, so dynamic props go
+    /// unlit. One small brush below everything, where nobody can see it, gives VRAD lightmaps to write in both modes.</remarks>
+    private const string LightmapAnchorMaterial = "CONCRETE/CONCRETEFLOOR001A";
+
     [GeneratedRegex(@"m_vMinBounds\s*=\s*\[([^\]]*)\]\s*m_vMaxBounds\s*=\s*\[([^\]]*)\]")]
     private static partial Regex PhysicsBounds();
 
@@ -203,6 +209,8 @@ public sealed partial class MapPortTool : ITool
         var min = new V3(Math.Floor((extent.Min.X - margin.X) / 16) * 16, Math.Floor((extent.Min.Y - margin.Y) / 16) * 16, Math.Floor((extent.Min.Z - margin.Z) / 16) * 16);
         var max = new V3(Math.Ceiling((extent.Max.X + margin.X) / 16) * 16, Math.Ceiling((extent.Max.Y + margin.Y) / 16) * 16, Math.Ceiling((extent.Max.Z + margin.Z) / 16) * 16);
         world.Brushes.AddRange(Vmf.Shell(min, max, 16, "TOOLS/TOOLSSKYBOX"));
+        var anchor = new V3(Math.Round(extent.Center.X / 16) * 16, Math.Round(extent.Center.Y / 16) * 16, min.Z + 16);
+        world.Brushes.Add(new VmfBox(anchor, anchor + new V3(16, 16, 16), LightmapAnchorMaterial));
         var vmf = Path.Combine(project, "addon", "mapsrc", mapName + ".vmf");
         Vmf.Write(vmf, world, vmfEntities);
 
