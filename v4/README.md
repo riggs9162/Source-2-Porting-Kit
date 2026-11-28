@@ -160,7 +160,10 @@ in `<project>/addon/mapsrc/` and an addon holding everything it uses:
   pack or the game's shared pack into `<project>/map-source/materialsrc`, the Model port's
   material folder for this project.
 - **Entities.** Lights keep their colour, brightness (times 255, as the hlvr_skies backport
-  worked out), falloff, range and cones; `light_ortho` becomes a wide spot light. Each light
+  worked out), falloff, range and cones. VRAD measures an attenuated light's brightness 100
+  units away and Source 2 does not, so linear lights are divided by 100 and quadratic ones by
+  10000. `light_ortho` becomes a spot light as wide as its box. Ortho, ambient and fog
+  strengths are calibrated against Half-Life: Alyx's own render of its menu scene. Each light
   probe volume becomes an `env_cubemap`, cubemap fog an `env_fog_controller`, sound events
   `ambient_generic`, particle ropes `move_rope` chains, and props, relays, fades, teleports
   and triggers carry over with their connections. Alyx's `point_entity_fader` becomes a
@@ -175,7 +178,8 @@ in `<project>/addon/mapsrc/` and an addon holding everything it uses:
 
 A sky shell seals the map around everything placed. `map-report.md` in the project lists
 everything dropped or approximated. Set **Garry's Mod addons folder** to install the addon,
-which the compilers need to find the models. Turn off **Port the models** to rewrite only the
+which the compilers need to find the models. Turn on **Scene only** to keep just the scene and its lighting, without logic, sounds,
+triggers or scripted props. Turn off **Port the models** to rewrite only the
 VMF, particles and addon from the models the project already holds.
 
 ## Port materials
