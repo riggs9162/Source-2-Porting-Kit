@@ -8,15 +8,17 @@ backend and directory-based add-ons. It does not load the Python applications.
 V4 is a small set of tools for moving Half-Life: Alyx and other Source 2 assets
 into Source 1 games such as Garry's Mod. **Home** shows every tool as a tile, what
 still needs setting up, and the latest jobs. The sidebar groups the tools under
-**Materials**, **Models**, and **Sounds**:
+**Maps**, **Materials**, **Models**, and **Sounds**:
 
+- **Maps > Map port** turns a compiled Source 2 map into one VMF and the addon it needs.
 - **Models > Model port** turns Source 2 models into a compiled, verified addon.
 - **Materials > Material port** ports brush materials on their own.
 - **Materials > Texture set port** builds materials from loose PNG or TGA textures.
 - **Materials > Hotspot editor** edits trim-sheet regions.
 - **Sounds > Soundscape port** ports soundscapes with their sound events and sounds.
 
-Particles may become a category when particle tools are added.
+Particles have no tool of their own yet: the Map port converts the particle systems a
+map uses.
 
 ## Run
 
@@ -140,6 +142,41 @@ shrink every texture to that fraction of its own size. One size covers both the 
 apart, and a third size, as in `model: original, 1024, 256`, sets its skybox prop. Without
 a third size the skybox prop keeps the project's skybox size. Models that share a material need the same size, or packaging stops on the
 conflicting files.
+
+## Port maps
+
+Open **Maps > Map port** and paste the map's link, for example
+`vpk:steam:546560/game/hlvr/maps/startup.vpk:maps/startup.vmap_c`. The result is one VMF
+in `<project>/addon/mapsrc/` and an addon holding everything it uses:
+
+- **World and props.** Source 2 bakes a map's world into triangle meshes, which brushes
+  cannot hold, so every world mesh and placed prop becomes a static prop. They go through
+  the Model port with static variants at the chosen texture size (1024 by default), so they
+  keep VRAD's static prop lighting and reflect the map's cubemaps. Each world mesh gets an
+  `info_lighting` at the middle of its geometry so it lights and reflects from where it
+  really is. Props Source 2 scales become `prop_dynamic` with `modelscale`, because Garry's
+  Mod's static props cannot scale. Light-blocker meshes are left out.
+- **Materials.** Every material the map's meshes and props use is exported from the map's
+  pack or the game's shared pack into `<project>/map-source/materialsrc`, the Model port's
+  material folder for this project.
+- **Entities.** Lights keep their colour, brightness (times 255, as the hlvr_skies backport
+  worked out), falloff, range and cones; `light_ortho` becomes a wide spot light. Each light
+  probe volume becomes an `env_cubemap`, cubemap fog an `env_fog_controller`, sound events
+  `ambient_generic`, particle ropes `move_rope` chains, and props, relays, fades, teleports
+  and triggers carry over with their connections. Alyx's `point_entity_fader` becomes a
+  ramp of Alpha inputs.
+- **Particles.** Systems placed with `info_particle_system` are converted into
+  `particles/<map>.pcf`, with SpriteCard materials, the map's `maps/<map>_particles.txt`
+  manifest and a Lua file that registers and precaches them. Sprite sheets draw one frame,
+  and operators Source 1 lacks (curl noise, wind, VR control points) are left out.
+- **Sky and sound.** `sky_folder` copies the chosen sky's faces from an addon such as
+  hlvr_skies. Soundscapes come from **Sounds > Soundscape port**; give its output folder in
+  **Extra content** to merge it in.
+
+A sky shell seals the map around everything placed. `map-report.md` in the project lists
+everything dropped or approximated. Set **Garry's Mod addons folder** to install the addon,
+which the compilers need to find the models. Turn off **Port the models** to rewrite only the
+VMF, particles and addon from the models the project already holds.
 
 ## Port materials
 

@@ -1,9 +1,10 @@
 # Porting add-on
 
-Native C# porting of Source 2 models and materials into Source 1 addons. It adds
-**Models > Model port** and **Materials > Material port** to the sidebar, and
-`porting/models` and `porting/materials` to the CLI and MCP, plus **Materials > Texture
-set port** (`porting/textures`), which builds materials from loose PBR textures.
+Native C# porting of Source 2 maps, models and materials into Source 1 addons. It adds
+**Maps > Map port**, **Models > Model port** and **Materials > Material port** to the
+sidebar, and `porting/maps`, `porting/models` and `porting/materials` to the CLI and MCP,
+plus **Materials > Texture set port** (`porting/textures`), which builds materials from
+loose PBR textures.
 
 | Folder | Holds |
 | --- | --- |
@@ -17,6 +18,7 @@ set port** (`porting/textures`), which builds materials from loose PBR textures.
 | `Playermodels/` | ValveBiped rigs, retargeted player animations, twist helpers and their audits |
 | `Compile/` | studiomdl, the repairs it needs, and compiled-model audits |
 | `Workflow/` | Resumable stages, addon packaging and safe installation |
+| `Maps/` | The Map port: entity lumps, world nodes, entity conversion, VMF writing and particle systems |
 
 Stages talk through files, in the same layout V3 used: `extracted/<key>/` from the
 export, `modelsrc/<model>/` with a `build.json` describing the sources,

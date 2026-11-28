@@ -151,6 +151,27 @@ ends failed may still have produced a package: `project/port-report.md` lists ea
 stage, and `project/addon/` holds every model that passed. A failed stage for one
 model never blocks the others, so read the report as well as the job status.
 
+`porting/maps` ports a compiled Source 2 map into one VMF and its addon. It runs the Model
+port on the map's world meshes and props into `<project>/models`, so rerunning resumes it the
+same way. `map` takes the map's pack link, `project` is required, and `gmod_addons` with
+`addon_name` installs the result. `skyname`, `sky_folder`, `merge` (addon-shaped folders to
+merge in, such as a soundscape port's output) and `particles` (`effect.vpcf=s1_name` overrides)
+are optional:
+
+```json
+{
+  "map": "vpk:steam:546560/game/hlvr/maps/startup.vpk:maps/startup.vmap_c",
+  "project": "A:/ports/hla_startup",
+  "namespace": "my_ports/hlvr",
+  "map_name": "hla_startup"
+}
+```
+
+Rebuilding the porting add-on makes the Model port redo every model, so set `port_models`
+to false to rewrite only the VMF, particles and addon from the models the project already
+holds. Read `project/map-report.md` for what was dropped or approximated, and the model project's
+`port-report.md` for any model that did not finish; the VMF leaves those out.
+
 ## Soundscapes
 
 `soundscapes/list` lists the soundscapes in a pack or folder, and `soundscapes/port`
