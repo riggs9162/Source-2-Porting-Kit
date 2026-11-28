@@ -475,19 +475,46 @@ public static class RagdollPhysics
         return documents.Count == 1 ? documents[0] : throw new RagdollPhysicsException("Expected exactly one PHYS aggregate");
     }
 
-    /// <summary>Requires a single rooted articulated tree without discarding source constraints.</summary>
-    private static (Dictionary<int, JsonNode> Incoming, int Root, List<int> Order) PartHierarchy(JsonObject document)
+    /// <summary>Reduces the authored joints to the single rooted tree a Source 1 ragdoll can hold.</summary>
+    /// <remarks>Source 1 gives every body exactly one parent constraint, while Rubikon also accepts closed loops and several
+    /// joints on one body pair. Joints with no flags are placed first, in authored order. A joint repeating an accepted
+    /// body pair is kept as a parallel joint and merged into it later; a joint that would close a loop or give a body a
+    /// second parent is dropped and reported. A source that is already a tree is returned unchanged.</remarks>
+    private static (Dictionary<int, JsonNode> Incoming, Dictionary<int, List<JsonNode>> Parallel, List<(JsonNode Joint, string Reason)> Dropped, int Root, List<int> Order)
+        PartHierarchy(JsonObject document)
     {
         var count = document.Get("m_parts").Arr().Count;
         var incoming = new Dictionary<int, JsonNode>();
+        var parallel = new Dictionary<int, List<JsonNode>>();
+        var dropped = new List<(JsonNode Joint, string Reason)>();
         if (document.Get("m_constraints2").Bool()) throw new RagdollPhysicsException("Alternate Source 2 constraints need explicit adaptation");
-        foreach (var joint in document.Get("m_joints").Arr())
+        var authored = document.Get("m_joints").Arr().Select(joint => joint!).ToList();
+        foreach (var joint in authored)
         {
             int parent = joint.Get("m_nBody1").Int(), child = joint.Get("m_nBody2").Int();
-            if (parent < 0 || parent >= count || child < 0 || child >= count || child == parent || incoming.ContainsKey(child))
+            if (parent < 0 || parent >= count || child < 0 || child >= count || child == parent)
                 throw new RagdollPhysicsException("PHYS joints are not a valid body tree");
             if (joint.Get("m_nType").Int() is not (3 or 4 or 6)) throw new RagdollPhysicsException($"Unsupported PHYS joint type {joint.Get("m_nType").Int()}");
-            incoming[child] = joint!;
+        }
+        foreach (var joint in authored.OrderBy(joint => joint.Get("m_nFlags").Int() == 0 ? 0 : 1))
+        {
+            int parent = joint.Get("m_nBody1").Int(), child = joint.Get("m_nBody2").Int();
+            if (incoming.TryGetValue(child, out var existing))
+            {
+                if (existing.Get("m_nBody1").Int() == parent)
+                {
+                    if (!parallel.TryGetValue(child, out var list)) parallel[child] = list = [];
+                    list.Add(joint);
+                }
+                else dropped.Add((joint, "second_parent"));
+                continue;
+            }
+            if (Descends(parent, child, incoming))
+            {
+                dropped.Add((joint, "closes_loop"));
+                continue;
+            }
+            incoming[child] = joint;
         }
         var roots = Enumerable.Range(0, count).Where(part => !incoming.ContainsKey(part)).ToList();
         if (roots.Count != 1) throw new RagdollPhysicsException("Ragdoll needs one physical root and a connected joint tree");
@@ -498,7 +525,50 @@ public static class RagdollPhysics
             if (pending.Count == 0) throw new RagdollPhysicsException("Cyclic source physics hierarchy");
             order.AddRange(pending);
         }
-        return (incoming, roots[0], order);
+        return (incoming, parallel, dropped, roots[0], order);
+    }
+
+    /// <summary>Whether <paramref name="body"/> already hangs below <paramref name="ancestor"/> in the accepted tree.</summary>
+    private static bool Descends(int body, int ancestor, Dictionary<int, JsonNode> incoming)
+    {
+        var visited = new HashSet<int>();
+        for (var current = body; visited.Add(current);)
+        {
+            if (current == ancestor) return true;
+            if (!incoming.TryGetValue(current, out var joint)) return false;
+            current = joint.Get("m_nBody1").Int();
+        }
+        return true;
+    }
+
+    /// <summary>Folds parallel joints on one body pair into the accepted joint's report.</summary>
+    /// <remarks>Joints acting together on the same pair allow only the motion every one of them allows, so each axis keeps the
+    /// intersection of the bind-referenced limits. Their zero-velocity motor surrogates resist together, so the friction
+    /// torques add.</remarks>
+    private static void MergeParallel(JsonObject report, IEnumerable<JsonObject> extras)
+    {
+        var merged = new JsonArray();
+        foreach (var extra in extras)
+        {
+            var axes = report.Get("target_axes").Arr();
+            var other = extra.Get("target_axes").Arr();
+            var intersected = new JsonArray();
+            for (var axis = 0; axis < axes.Count; axis++)
+            {
+                var minimum = Math.Max(axes[axis].Arr()[1].Dbl(), other[axis].Arr()[1].Dbl());
+                var maximum = Math.Min(axes[axis].Arr()[2].Dbl(), other[axis].Arr()[2].Dbl());
+                if (minimum > maximum) throw new RagdollPhysicsException("Parallel PHYS joints on one body pair have disjoint limits");
+                intersected.Add(new JsonArray(axes[axis].Arr()[0].Str(), minimum, maximum));
+            }
+            report["target_axes"] = intersected;
+            foreach (var key in new[] { "target_friction", "target_maximum_torque_nm", "source_maximum_torque_nm", "source_max_torque" })
+                report[key] = report.Get(key).Dbl() + extra.Get(key).Dbl();
+            foreach (var key in new[] { "source_angular_motor_enabled", "source_linear_motor_enabled" })
+                report[key] = report.Get(key).Bool() || extra.Get(key).Bool();
+            merged.Add(extra.Get("source_joint")?.DeepClone());
+        }
+        report["merged_parallel_joints"] = merged;
+        report["limit_adaptation"] = report.Get("limit_adaptation").Str() + "+parallel_intersection";
     }
 
     /// <summary>Measures Source MatrixAngles' roll-zero canonicalization below its 0.001 horizontal threshold.</summary>
@@ -722,7 +792,7 @@ public static class RagdollPhysics
         var parts = document.Get("m_parts").Arr();
         if (parts.Count is < 1 or > MaxBodies) throw new RagdollPhysicsException("Garry's Mod supports between 1 and 32 ragdoll bodies");
         if (skin.Joints.Count + parts.Count > MaxBones) throw new RagdollPhysicsException("Source bones plus physical helpers exceed Garry's Mod's 256 bones");
-        var (incoming, root, order) = PartHierarchy(document);
+        var (incoming, parallel, dropped, root, order) = PartHierarchy(document);
         var lookup = new Dictionary<string, int>();
         for (var index = 0; index < skin.Joints.Count; index++) lookup[skin.Joints[index].Name] = index;
         var names = document.Get("m_boneNames").Arr();
@@ -811,7 +881,15 @@ public static class RagdollPhysics
         }
         var helpers = combined.HelperMap.ToDictionary(pair => pair.Key, pair => combined.Skin.Joints[pair.Value].Name);
         var sourceJoints = document.Get("m_joints").Arr();
-        var joints = sourceJoints.Select(joint => JointReport(joint, bind, helpers, bodies)).ToList();
+        var joints = new List<JsonObject>();
+        foreach (var joint in sourceJoints)
+        {
+            var child = joint.Get("m_nBody2").Int();
+            if (!ReferenceEquals(incoming.GetValueOrDefault(child), joint)) continue;
+            var report = JointReport(joint, bind, helpers, bodies);
+            if (parallel.TryGetValue(child, out var extras)) MergeParallel(report, extras.Select(extra => JointReport(extra, bind, helpers, bodies)));
+            joints.Add(report);
+        }
         ContactPolicyResult contacts;
         try
         {
@@ -824,6 +902,10 @@ public static class RagdollPhysics
         if (contacts.Report.Get("status").Str() == "adapted")
             warnings.Add("Source 1 humanoid self-contact is adapted to a tested semantic support-pair policy; all authored joint collision flags are preserved, and excluded inferred pairs are recorded.");
         if (generated) warnings.Add("No source PHYS collision exists: generated humanoid physics uses authored AO proxies and adapted anatomical limits.");
+        if (parallel.Count > 0)
+            warnings.Add("Parallel source joints on one body pair are merged into one Source 1 constraint: limits intersect and motor torques add.");
+        if (dropped.Count > 0)
+            warnings.Add($"{dropped.Count} source joints that close a loop or give a body a second parent have no Source 1 ragdoll equivalent and are dropped; each is recorded.");
         if (joints.Exists(item => item.Get("source_type").Int() == 4)) warnings.Add("Source coupled swing cones are represented by independent Source 1 angular-limit envelopes.");
         if (joints.Exists(item => item.Get("source_linear_motor_enabled").Bool())) warnings.Add("Source linear joint motors have no ordinary Source 1 ragdoll QC equivalent.");
         if (joints.Exists(item => item.Get("source_angular_motor_enabled").Bool())) warnings.Add("Angular motors use a unit-converted zero-velocity friction surrogate; solver equivalence is unverified.");
@@ -853,6 +935,11 @@ public static class RagdollPhysics
             ["original_bone_count"] = skin.Joints.Count, ["combined_bone_count"] = combined.Skin.Joints.Count,
             ["root_bone"] = helpers[root], ["source_root_part"] = root,
             ["shape_count"] = shapes.Count, ["source_joint_count"] = joints.Count,
+            ["dropped_source_joints"] = new JsonArray(dropped.Select(item => (JsonNode?)new JsonObject
+            {
+                ["reason"] = item.Reason, ["source_parent"] = item.Joint.Get("m_nBody1").Int(), ["source_child"] = item.Joint.Get("m_nBody2").Int(),
+                ["source_joint"] = item.Joint.DeepClone()
+            }).ToArray()),
             ["bodies"] = Nodes(bodies), ["joints"] = Nodes(joints), ["shapes"] = Nodes(shapes.Select(item => item.Report)),
             ["collision_pairs"] = new JsonArray(contacts.Pairs.Select(pair => (JsonNode?)NativePhysics.Strings(pair)).ToArray()),
             ["contact_policy"] = contacts.Report,
