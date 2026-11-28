@@ -25,6 +25,11 @@ public static partial class SemanticMaterials
 
     private static readonly string[] MaterialSuffixes = [".vmat", ".vmat_c"];
 
+    /// <summary>Shaders whose flat default normal and white default ambient occlusion read as the standard neutral maps.</summary>
+    /// <remarks>The glass shaders sample the same tangent-space normal and occlusion inputs as vr_complex, so their builtin
+    /// defaults are equally neutral once the pixels are verified.</remarks>
+    private static readonly string[] NeutralDefaultShaders = ["vr_complex.vfx", "vr_simple.vfx", "vr_glass.vfx", "vr_glass_markable.vfx"];
+
     private static string Stem(string path)
     {
         var name = path.Replace('\\', '/');
@@ -141,13 +146,13 @@ public static partial class SemanticMaterials
             string channels;
             ByteImage selected;
             var size = SourceImage.ProbeFile(path);
-            if (role == "normal" && basename == "default_normal.tga" && shader is "vr_complex.vfx" or "vr_simple.vfx" && uniformRgb
+            if (role == "normal" && basename == "default_normal.tga" && NeutralDefaultShaders.Contains(shader) && uniformRgb
                 && Math.Abs(pixels[0] - 127) <= 1 && Math.Abs(pixels[1] - 127) <= 1 && pixels[2] == 255 && (alpha128 || alpha255))
             {
                 channels = "RGB";
                 selected = new ByteImage(size.Height, size.Width, 3, ExtractChannels(pixels, pixelCount, 3));
             }
-            else if (role == "ao" && basename == "default_ao.tga" && shader is "vr_complex.vfx" or "vr_simple.vfx" && allWhite)
+            else if (role == "ao" && basename == "default_ao.tga" && NeutralDefaultShaders.Contains(shader) && allWhite)
             {
                 channels = "R";
                 selected = new ByteImage(size.Height, size.Width, 1, ExtractChannels(pixels, pixelCount, 1));
