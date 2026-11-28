@@ -214,11 +214,12 @@ public static class MapEntities
         light.Set("_light", LightValue(entity, !ortho)).Set("_lightHDR", "-1 -1 -1 1").Set("_lightscaleHDR", "1").Set("style", "0");
         if (ortho)
         {
-            inputs.Notes.Add($"light_ortho at {Vmf.Vector(entity.Vector("origin"))} became a spot light with no falloff, its cone the width of the ortho box: Source 1 has no boxed directional light");
+            inputs.Notes.Add($"light_ortho at {Vmf.Vector(entity.Vector("origin"))} became a narrow spot light drawn back along its beam, so it lands nearly parallel on its box: Source 1 has no boxed directional light");
             var (outer, inner) = OrthoCone(entity);
-            light.Set("_inner_cone", Math.Round(inner)).Set("_cone", Math.Round(outer)).Set("_exponent", "0");
+            light.Set("origin", entity.Vector("origin") - forward * OrthoSetBack);
+            light.Set("_inner_cone", Math.Round(inner, 1)).Set("_cone", Math.Round(outer, 1)).Set("_exponent", "0");
             light.Set("_constant_attn", "1").Set("_linear_attn", "0").Set("_quadratic_attn", "0");
-            if (entity.Number("range") > 0) light.Set("_distance", entity.Number("range"));
+            if (entity.Number("range") > 0) light.Set("_distance", entity.Number("range") + OrthoSetBack);
         }
         else
         {
@@ -229,14 +230,20 @@ public static class MapEntities
         return light;
     }
 
-    /// <summary>The spot cone that covers an ortho light's box where it lands: half its larger side over the middle of the
-    /// range it was baked for, with a soft inner cone like the box's soft cookie.</summary>
+    /// <summary>How far an ortho light's stand-in spot sits behind it along the beam. An ortho light's rays are parallel,
+    /// a spot's spread from a point, so moving the point back narrows the spread until the beam lands on the box's area
+    /// instead of everything below the light. 1024 keeps the spot inside a map of usual height.</summary>
+    private const double OrthoSetBack = 1024;
+
+    /// <summary>The spot cone that covers an ortho light's box where it lands, seen from the set-back point: the box's
+    /// mean half size over the distance to the middle of the range it was baked for, with a soft inner cone like the
+    /// box's soft cookie.</summary>
     private static (double Outer, double Inner) OrthoCone(MapEntity entity)
     {
-        var half = Math.Max(entity.Number("ortholightwidth", 512), entity.Number("ortholightheight", 512)) / 2;
+        var half = Math.Sqrt(entity.Number("ortholightwidth", 512) * entity.Number("ortholightheight", 512)) / 2;
         var near = entity.Number("precomputedminrange", 0);
         var far = entity.Number("precomputedmaxrange", entity.Number("range", 1000));
-        var outer = Math.Clamp(Fmt.Degrees(Math.Atan2(half, Math.Max(1, (near + far) / 2))), 5, 85);
+        var outer = Math.Clamp(Fmt.Degrees(Math.Atan2(half, OrthoSetBack + Math.Max(1, (near + far) / 2))), 2, 85);
         return (outer, outer * 0.7);
     }
 
