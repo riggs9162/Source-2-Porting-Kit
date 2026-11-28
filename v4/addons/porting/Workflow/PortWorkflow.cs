@@ -80,7 +80,7 @@ public static class PortWorkflow
     {
         return string.Join('|', options.Sources, Location(options.Project), options.Namespace, options.ModelType, Location(options.MaterialSource),
             Location(options.VrfExecutable), Location(options.Compiler), Location(options.Game), options.IncludeSourceAnimations, options.EmitNormal, options.FoliageSway, options.Resolution,
-            options.StaticVariant, options.StaticResolution, options.CreatePlayermodels, options.Install, Location(options.GmodAddons), Location(options.AddonFolder), options.LoopAnimations, options.ExtraSkins, options.TextureSizes);
+            options.StaticVariant, options.StaticResolution, options.SkyboxVariant, options.SkyboxResolution, options.SkyboxScale, options.CreatePlayermodels, options.Install, Location(options.GmodAddons), Location(options.AddonFolder), options.LoopAnimations, options.ExtraSkins, options.TextureSizes);
     }
 
     /// <summary>Stamps selected archives and companions by size and time, without walking an entire game.</summary>
@@ -157,6 +157,12 @@ public static class PortWorkflow
                 queue.Add(($"static_materials:{asset.Key}", "static_materials", asset, [$"static:{asset.Key}"]));
                 queue.Add(($"static_compile:{asset.Key}", "static_compile", asset, [$"static:{asset.Key}", $"static_materials:{asset.Key}"]));
             }
+            if (options.SkyboxVariant)
+            {
+                queue.Add(($"skybox:{asset.Key}", "skybox", asset, [$"native:{asset.Key}"]));
+                queue.Add(($"skybox_materials:{asset.Key}", "skybox_materials", asset, [$"skybox:{asset.Key}"]));
+                queue.Add(($"skybox_compile:{asset.Key}", "skybox_compile", asset, [$"skybox:{asset.Key}", $"skybox_materials:{asset.Key}"]));
+            }
             if (!options.CreatePlayermodels || options.ModelType == "prop") continue;
             queue.Add(($"player:{asset.Key}", "player", asset, [$"native:{asset.Key}"]));
             queue.Add(($"compile_pm:{asset.Key}", "compile_pm", asset, [$"player:{asset.Key}", $"materials:{asset.Key}"]));
@@ -201,9 +207,11 @@ public static class PortWorkflow
         Drop("normal map", item => item.EmitNormal, kind => kind == "materials");
         Drop("foliage sway", item => item.FoliageSway, kind => kind is "materials" or "static_materials");
         Drop("static texture size", item => item.StaticResolution, kind => kind == "static_materials");
+        Drop("skybox texture size", item => item.SkyboxResolution, kind => kind == "skybox_materials");
+        Drop("skybox scale", item => item.SkyboxScale, kind => kind == "skybox");
         Drop("loop animations", item => item.LoopAnimations, kind => kind == "native");
-        Drop("extra skins", item => item.ExtraSkins, kind => kind is "native" or "static");
-        Drop("texture sizes", item => item.TextureSizes, kind => kind is "materials" or "static_materials");
+        Drop("extra skins", item => item.ExtraSkins, kind => kind is "native" or "static" or "skybox");
+        Drop("texture sizes", item => item.TextureSizes, kind => kind is "materials" or "static_materials" or "skybox_materials");
         Drop("addons folder", item => Location(item.GmodAddons), kind => kind == "install");
         Drop("addon folder", item => Location(item.AddonFolder), kind => kind == "install");
         Drop("replace existing files", item => item.ReplaceExisting, kind => kind == "install");
@@ -396,13 +404,14 @@ public static class PortWorkflow
             record.Rerun = false;
             return;
         }
-        if (kind.StartsWith("static", StringComparison.Ordinal) && state.Tasks[$"native:{asset!.Key}"].Status == "success" && !stages.StaticEligible(options, asset))
+        var skybox = kind.StartsWith("skybox", StringComparison.Ordinal);
+        if ((skybox || kind.StartsWith("static", StringComparison.Ordinal)) && state.Tasks[$"native:{asset!.Key}"].Status == "success" && !stages.StaticEligible(options, asset))
         {
             record.Status = "skipped";
             record.Error = "";
             record.Rerun = false;
             record.Outputs = [];
-            record.Messages = [["Info", "Static props are built only from models with no physics or one rigid body"]];
+            record.Messages = [["Info", $"{(skybox ? "Skybox" : "Static")} props are built only from models with no physics or one rigid body"]];
             return;
         }
         if (kind is "player" or "compile_pm" && state.Tasks[$"native:{asset!.Key}"].Status == "success" && !stages.PlayerEligible(options, asset))
@@ -446,6 +455,9 @@ public static class PortWorkflow
                 "static" => await stages.ConvertAsync(options, asset!, ModelVariant.Static, scoped),
                 "static_materials" => await stages.MaterialsAsync(options, asset!, ModelVariant.Static, scoped),
                 "static_compile" => await stages.CompileAsync(options, asset!, ModelVariant.Static, scoped),
+                "skybox" => await stages.ConvertAsync(options, asset!, ModelVariant.Skybox, scoped),
+                "skybox_materials" => await stages.MaterialsAsync(options, asset!, ModelVariant.Skybox, scoped),
+                "skybox_compile" => await stages.CompileAsync(options, asset!, ModelVariant.Skybox, scoped),
                 "player" => await stages.ConvertAsync(options, asset!, ModelVariant.Player, scoped),
                 "compile_pm" => await stages.CompileAsync(options, asset!, ModelVariant.Player, scoped),
                 "package" => AddonPackager.Package(options, assets, state, scoped),

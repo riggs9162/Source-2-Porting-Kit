@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace PortingKit.Addons.Porting;
 
 /// <summary>Which of a model's separate outputs a stage builds.</summary>
-public enum ModelVariant { Regular, Static, Player }
+public enum ModelVariant { Regular, Static, Skybox, Player }
 
 /// <summary>The settings recorded with a resumable project.</summary>
 public sealed record WorkflowOptions
@@ -31,6 +31,15 @@ public sealed record WorkflowOptions
 
     /// <summary>Caps the static model's textures independently; zero keeps native size.</summary>
     public int StaticResolution { get; init; }
+
+    /// <summary>Adds a separate <c>_skybox</c> model, a static prop shrunk to fit a 3D skybox, for the same models as <see cref="StaticVariant"/>.</summary>
+    public bool SkyboxVariant { get; init; }
+
+    /// <summary>Caps the skybox model's textures independently; zero keeps native size.</summary>
+    public int SkyboxResolution { get; init; }
+
+    /// <summary>The 3D skybox scale the skybox model is shrunk by, as set on the map's <c>sky_camera</c>.</summary>
+    public int SkyboxScale { get; init; } = 16;
 
     /// <summary>Adds a separate <c>_pm</c> playermodel for humanoid characters.</summary>
     public bool CreatePlayermodels { get; init; }

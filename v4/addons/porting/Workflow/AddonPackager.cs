@@ -60,7 +60,8 @@ public static class AddonPackager
 
     /// <summary>Builds the addon completely before replacing the previous package.</summary>
     /// <remarks>Only models whose conversion, materials and compile all succeeded go in, and a static form goes in
-    /// only when its own materials and compile succeeded, so a failed static build never costs the regular model.
+    /// only when its own materials and compile succeeded, so a failed static build never costs the regular model. A
+    /// skybox form follows the same rule.
     /// Every file is checked against the hash its stage recorded, so a payload edited after validation cannot ship.</remarks>
     public static IReadOnlyList<string> Package(WorkflowOptions options, IReadOnlyList<PortAsset> assets, WorkflowState state, PortContext context)
     {
@@ -83,6 +84,8 @@ public static class AddonPackager
                 var stages = new List<string> { "materials", "compile" };
                 if (state.Tasks.GetValueOrDefault($"static_materials:{asset.Key}")?.Status == "success" && state.Tasks.GetValueOrDefault($"static_compile:{asset.Key}")?.Status == "success")
                     stages.AddRange(["static_materials", "static_compile"]);
+                if (state.Tasks.GetValueOrDefault($"skybox_materials:{asset.Key}")?.Status == "success" && state.Tasks.GetValueOrDefault($"skybox_compile:{asset.Key}")?.Status == "success")
+                    stages.AddRange(["skybox_materials", "skybox_compile"]);
                 var player = state.Tasks.GetValueOrDefault($"compile_pm:{asset.Key}")?.Status == "success";
                 if (player)
                 {

@@ -11,6 +11,9 @@ public static partial class Resources
     /// <summary>What a model's static form adds to its material folder.</summary>
     public const string StaticSuffix = "_static";
 
+    /// <summary>What a model's skybox form adds to its material folder.</summary>
+    public const string SkyboxSuffix = "_skybox";
+
     [GeneratedRegex(@"^[a-z0-9_]+(?:/[a-z0-9_]+)*$")]
     private static partial Regex NamespacePattern();
 
@@ -78,11 +81,13 @@ public static partial class Resources
 
     /// <summary>A file's path beneath a folder, without the folders the path repeats from the end of that folder.</summary>
     /// <remarks>This is what keeps <c>models/my_addon/props_combine</c> from holding a second <c>props_combine</c>. A model's
-    /// static materials live in a folder named after the namespace plus <c>_static</c>, and count as that same folder.</remarks>
+    /// static and skybox materials live in folders named after the namespace plus <c>_static</c> or <c>_skybox</c>, and
+    /// count as that same folder.</remarks>
     public static string UnderRoot(string root, string path)
     {
         var folder = root.TrimEnd('/');
-        var parts = (folder.EndsWith(StaticSuffix, StringComparison.Ordinal) ? folder[..^StaticSuffix.Length] : folder).Split('/');
+        var suffix = new[] { StaticSuffix, SkyboxSuffix }.FirstOrDefault(item => folder.EndsWith(item, StringComparison.Ordinal));
+        var parts = (suffix is null ? folder : folder[..^suffix.Length]).Split('/');
         var rest = path.Split('/');
         return string.Join('/', rest.Skip(SharedFolders(parts, rest, rest.Length - 1)));
     }

@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 namespace PortingKit.Addons.Porting;
 
 /// <summary>Runs the real porting stages for a workflow.</summary>
-/// <remarks>A regular model and its optional static and player forms are separate outputs: their sources and compiled
+/// <remarks>A regular model and its optional static, skybox and player forms are separate outputs: their sources and compiled
 /// files never share a path, so a stage failing on one cannot touch or block another. The player form reuses the
 /// regular model's materials, because it draws the same surfaces.</remarks>
 public sealed class NativeStages(ISettings settings) : IWorkflowStages
@@ -16,16 +16,23 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
         return variant switch
         {
             ModelVariant.Static => Path.Combine(sources, "static"),
+            ModelVariant.Skybox => Path.Combine(sources, "skybox"),
             ModelVariant.Player => Path.Combine(sources, "playermodel"),
             _ => sources
         };
     }
 
-    private static string MaterialRoot(WorkflowOptions options, ModelVariant variant) => $"models/{options.Namespace}{(variant == ModelVariant.Static ? Resources.StaticSuffix : "")}";
+    private static string MaterialRoot(WorkflowOptions options, ModelVariant variant) => variant switch
+    {
+        ModelVariant.Static => $"models/{options.Namespace}{Resources.StaticSuffix}",
+        ModelVariant.Skybox => $"models/{options.Namespace}{Resources.SkyboxSuffix}",
+        _ => $"models/{options.Namespace}"
+    };
 
     private static string Modelname(WorkflowOptions options, PortAsset asset, ModelVariant variant) => variant switch
     {
         ModelVariant.Static => $"{WorkflowPaths.Model(options, asset)}_static.mdl",
+        ModelVariant.Skybox => $"{WorkflowPaths.Model(options, asset)}_skybox.mdl",
         ModelVariant.Player => $"{WorkflowPaths.Model(options, asset)}_pm.mdl",
         _ => $"{WorkflowPaths.Model(options, asset)}.mdl"
     };
@@ -161,7 +168,7 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
         var destination = SourcesFor(options, asset, variant);
         var modelname = Modelname(options, asset, variant);
         var cdmaterials = MaterialRoot(options, variant) + "/";
-        var kind = variant switch { ModelVariant.Static => "prop", ModelVariant.Player => "ragdoll", _ => ModelKind(options, asset) };
+        var kind = variant switch { ModelVariant.Static or ModelVariant.Skybox => "prop", ModelVariant.Player => "ragdoll", _ => ModelKind(options, asset) };
         var calibration = Path.Combine(WorkflowPaths.Project(options), "calibration", "compiler_calibration.json");
         var friction = File.Exists(calibration) ? Json.Load(calibration).Get("friction_compile_scale").Dbl(1.0) : 1.0;
         var overrides = ModelOverrides.For(options, asset);
@@ -173,7 +180,9 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
         JsonObject report;
         if (variant == ModelVariant.Player)
             (qc, animationQc, files, report, warnings) = PlayermodelPort.Port(source, destination, modelname, cdmaterials, options.AnimationCache.Length > 0 ? options.AnimationCache : null, friction, options.IncludeSourceAnimations, context);
-        else if (kind == "prop") (qc, files, report, warnings) = PropPort.Port(source, destination, modelname, cdmaterials, context, variant == ModelVariant.Static, overrides);
+        else if (kind == "prop")
+            (qc, files, report, warnings) = PropPort.Port(source, destination, modelname, cdmaterials, context, variant is ModelVariant.Static or ModelVariant.Skybox, overrides,
+                variant == ModelVariant.Skybox ? options.SkyboxScale : 0);
         else (qc, files, report, warnings) = RagdollPort.Port(source, destination, modelname, cdmaterials, options.IncludeSourceAnimations, friction, context, overrides);
         if (variant != ModelVariant.Player && asset.CompiledInput && options.MaterialSource.Length == 0)
             warnings.AddRange(QcWriter.AddRenderFlags(qc, VmatParser.ParseAll(VmatParser.FindVmats(MaterialSources(options, asset)))));
@@ -181,7 +190,7 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
         Json.Save(descriptor, new JsonObject
         {
             ["modelname"] = modelname, ["qcs"] = new JsonArray((animationQc is null ? [qc] : new[] { animationQc, qc }).Select(path => (JsonNode?)path).ToArray()),
-            ["source"] = source, ["kind"] = kind, ["static_variant"] = variant == ModelVariant.Static, ["playermodel"] = variant == ModelVariant.Player,
+            ["source"] = source, ["kind"] = kind, ["static_variant"] = variant == ModelVariant.Static, ["skybox_variant"] = variant == ModelVariant.Skybox, ["playermodel"] = variant == ModelVariant.Player,
             ["report"] = report.DeepClone(), ["warnings"] = new JsonArray(warnings.Select(warning => (JsonNode?)warning).ToArray())
         });
         return [.. files, descriptor];
@@ -218,10 +227,13 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
     /// <remarks>The static form obeys Source 1's static-prop lighting rules: normal detail is baked into the base
     /// texture and no $bumpmap, $normalmap or $phong reaches any skin, because any one of them discards the
     /// vertex lighting VRAD baked. Cubemap reflections, masks, metal darkening, opacity, tint and emission all
-    /// stay. Its folder is separate, so the two lighting setups can never overwrite each other.</remarks>
+    /// stay. Its folder is separate, so the two lighting setups can never overwrite each other.
+    /// <para>The skybox form is lit the same way and gets its own folder for its own texture size. It never sways: tree
+    /// sway moves vertices by world-unit distances, which a model shrunk for the skybox would multiply.</para></remarks>
     public async Task<IReadOnlyList<string>> MaterialsAsync(WorkflowOptions options, PortAsset asset, ModelVariant variant, PortContext context)
     {
-        var staticVariant = variant == ModelVariant.Static;
+        var skyboxVariant = variant == ModelVariant.Skybox;
+        var staticVariant = variant == ModelVariant.Static || skyboxVariant;
         var root = MaterialSources(options, asset);
         var destination = SourcesFor(options, asset, variant);
         var payload = WorkflowPaths.Payload(options, asset);
@@ -241,7 +253,12 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
         var audits = new JsonArray();
         var compiled = asset.CompiledInput && options.MaterialSource.Length == 0;
         var overrides = ModelOverrides.For(options, asset);
-        var clamp = staticVariant ? overrides.StaticResolution ?? options.StaticResolution : overrides.Resolution ?? options.Resolution;
+        var clamp = variant switch
+        {
+            ModelVariant.Skybox => overrides.SkyboxResolution ?? options.SkyboxResolution,
+            ModelVariant.Static => overrides.StaticResolution ?? options.StaticResolution,
+            _ => overrides.Resolution ?? options.Resolution
+        };
         var signature = compiled ? PortWorkflow.InputSignature(options, [asset]) : "";
         foreach (var (relative, path) in selected)
         {
@@ -265,7 +282,7 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
             var target = Resources.UnderRoot(folder, Resources.Relative(required.Get(relative).Str(relative)));
             var cut = target.LastIndexOf('/');
             var materialPath = cut >= 0 ? $"{folder}/{target[..cut]}" : folder;
-            var sway = options.FoliageSway ? entry.Sway : null;
+            var sway = options.FoliageSway && !skyboxVariant ? entry.Sway : null;
             var material = new MaterialOptions
             {
                 ClampSize = clamp, EmitNormal = !staticVariant && sway is null && !entry.Unlit && options.EmitNormal && entry.Has("normal"), BakeNormalDetail = staticVariant || sway is not null,

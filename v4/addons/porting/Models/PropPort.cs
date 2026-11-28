@@ -124,13 +124,20 @@ public static partial class PropPort
     }
 
     /// <summary>Pins the exact model name and material search paths, then appends LOD declarations.</summary>
-    private static void RewriteQc(string qc, string modelname, IEnumerable<string> materialPaths, IEnumerable<string> extraLines, bool dropBodies)
+    /// <param name="scale">Shrinks every mesh the QC loads by this factor when above 1. <c>$scale</c> applies to the
+    /// meshes loaded after it, so it goes straight after <c>$modelname</c>, ahead of every body, sequence and LOD.</param>
+    private static void RewriteQc(string qc, string modelname, IEnumerable<string> materialPaths, IEnumerable<string> extraLines, bool dropBodies, int scale = 0)
     {
         var paths = string.Join(' ', materialPaths.Select(path => $"\"{path}\""));
         var lines = new List<string>();
         foreach (var line in PythonText.SplitLines(PythonText.Read(qc)))
         {
-            if (line.StartsWith("$modelname ", StringComparison.Ordinal)) lines.Add($"$modelname \"{modelname}\"");
+            if (line.StartsWith("$scale ", StringComparison.Ordinal)) continue;
+            if (line.StartsWith("$modelname ", StringComparison.Ordinal))
+            {
+                lines.Add($"$modelname \"{modelname}\"");
+                if (scale > 1) lines.Add($"$scale {Fmt.G(1.0 / scale)}");
+            }
             else if (line.StartsWith("$cdmaterials ", StringComparison.Ordinal)) lines.Add($"$cdmaterials {paths}");
             else if (!dropBodies || !line.StartsWith("$body ", StringComparison.Ordinal)) lines.Add(line);
         }
@@ -189,23 +196,28 @@ public static partial class PropPort
     }
 
     /// <summary>Writes a <c>$staticprop</c> with source collision, authored mass and authored LOD meshes.</summary>
-    private static Ported PortStatic(ModelSet modelSet, string outDir, string modelname, string cdmaterials, List<(double Distance, string Source)> lodSources, bool rigid, PortContext? context)
+    /// <param name="collision">Off writes no <c>$collisionmodel</c>, as a skybox prop wants: nothing can reach it, and
+    /// a hull shrunk with the model would fall under vphysics' minimum sizes.</param>
+    private static Ported PortStatic(ModelSet modelSet, string outDir, string modelname, string cdmaterials, List<(double Distance, string Source)> lodSources, bool rigid, bool collision,
+        PortContext? context)
     {
         var mass = AuthoredMass(modelSet.RenderPath);
         var options = new ConversionOptions
         {
             ModelnamePrefix = PythonText.PosixParent(modelname), Cdmaterials = cdmaterials, ExportAnimations = false, Rigid = rigid, PreserveFolders = false, ReplaceExisting = true,
-            AutoMass = mass is null, StaticMass = mass is { } authored && authored != 0 ? authored : 10.0
+            AutoMass = mass is null, StaticMass = mass is { } authored && authored != 0 ? authored : 10.0, ExportPhysics = collision
         };
         var converted = GltfSmd.ConvertModelSet(modelSet, options, modelSet.BaseDir, outDir, context);
         if (!converted.Ok) throw new InvalidDataException(converted.Reason.Length > 0 ? converted.Reason : $"Conversion returned {converted.Status}");
         var qc = Path.Combine(outDir, $"{modelSet.Name}.qc");
         var (lodLines, lodFiles, partitioned) = DmxMesh.WriteLodReferences(Path.Combine(outDir, $"{modelSet.Name}.smd"), lodSources, [], context, rigid);
-        var physics = new JsonObject
-        {
-            ["collision"] = converted.HasPhysics, ["surfaceprop"] = converted.Surfaceprop, ["mass"] = converted.Mass,
-            ["mass_source"] = mass is not null ? "authored" : "surfaceprop_density"
-        };
+        var physics = collision
+            ? new JsonObject
+            {
+                ["collision"] = converted.HasPhysics, ["surfaceprop"] = converted.Surfaceprop, ["mass"] = converted.Mass,
+                ["mass_source"] = mass is not null ? "authored" : "surfaceprop_density"
+            }
+            : new JsonObject { ["collision"] = false, ["surfaceprop"] = converted.Surfaceprop };
         return new(qc, [.. converted.Files, .. lodFiles], physics, [.. converted.Warnings], lodLines, partitioned);
     }
 
@@ -231,9 +243,13 @@ public static partial class PropPort
     /// <param name="staticVariant">Writes the separate static form of a skinned model too: its bind pose as a rigid
     /// <c>$staticprop</c>, keeping source collision and collapsing weighted LODs onto the one bone.</param>
     /// <param name="overrides">The project's loop choices and the extra skins it adds to this model.</param>
+    /// <param name="skyboxScale">Above zero, writes the skybox form instead: the static form shrunk by this 3D skybox
+    /// scale, with no collision.</param>
     public static PropPortResult Port(string glbPath, string outDir, string modelname, string cdmaterials = "models/", PortContext? context = null, bool staticVariant = false,
-        ModelOverrides? overrides = null)
+        ModelOverrides? overrides = null, int skyboxScale = 0)
     {
+        var skybox = skyboxScale > 0;
+        staticVariant |= skybox;
         overrides ??= ModelOverrides.None;
         glbPath = Path.GetFullPath(glbPath);
         Directory.CreateDirectory(outDir);
@@ -248,7 +264,7 @@ public static partial class PropPort
         var lodSources = File.Exists(manifest) ? NativePort.LoadLodSources(manifest) : [];
         var ported = animated
             ? PortAnimated(glbPath, modelSet, outDir, modelname, cdmaterials, overrides, context)
-            : PortStatic(modelSet, outDir, modelname, cdmaterials, lodSources, skinned, context);
+            : PortStatic(modelSet, outDir, modelname, cdmaterials, lodSources, skinned, !skybox, context);
         context?.Check();
         var resources = MaterialResources(document, fidelity, lodSources);
         var used = RenderMaterials(ported.Qc, ported.Files);
@@ -260,7 +276,7 @@ public static partial class PropPort
         if (tokens.Select(Resources.AddonMaterial).Distinct(StringComparer.Ordinal).Count() != tokens.Count)
             throw new InvalidDataException("Material resources collide once their models/ root is dropped: " + string.Join(", ", tokens));
         var materialPaths = tokens.Select(token => SearchPath(cdmaterials, Resources.UnderRoot(cdmaterials, Resources.AddonMaterial(token)))).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
-        RewriteQc(ported.Qc, modelname, materialPaths, ported.LodLines, ported.Partitioned);
+        RewriteQc(ported.Qc, modelname, materialPaths, ported.LodLines, ported.Partitioned, skyboxScale);
         var families = new JsonArray(modelSet.Skins.Select(skin => (JsonNode?)new JsonObject
         {
             ["name"] = skin.Name, ["materials"] = new JsonArray(skin.Materials.Select(material => (JsonNode?)material).ToArray())
@@ -280,6 +296,11 @@ public static partial class PropPort
             ["engine_validation"] = "not_run", ["warnings"] = new JsonArray(distinct.Select(warning => (JsonNode?)warning).ToArray())
         };
         if (staticVariant) report["static_variant"] = true;
+        if (skybox)
+        {
+            report["skybox_variant"] = true;
+            report["skybox_scale"] = skyboxScale;
+        }
         if (overrides.ExtraSkins.Count > 0)
         {
             report["material_aliases"] = aliases;
@@ -290,7 +311,7 @@ public static partial class PropPort
         var files = ported.Files;
         files.Add(reportPath);
         foreach (var warning in distinct) context?.Warn(warning);
-        context?.Log($"Wrote {(animated ? "animated" : "static")} prop with {tokens.Count} material(s) and {lodSources.Count} LOD(s)", LogLevel.Success);
+        context?.Log($"Wrote {(animated ? "animated" : skybox ? $"1/{skyboxScale} scale skybox" : "static")} prop with {tokens.Count} material(s) and {lodSources.Count} LOD(s)", LogLevel.Success);
         return new(ported.Qc, files, report, distinct);
     }
 }

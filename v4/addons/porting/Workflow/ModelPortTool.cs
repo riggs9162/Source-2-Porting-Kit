@@ -21,10 +21,13 @@ public sealed class ModelPortTool : ITool
             new("foliage_sway", "Sway foliage in the wind", ParameterKind.Boolean, "true", Description: "Ports Source 2 foliage wind animation as $treesway. Tree sway cannot move a bumpmapped surface, so swaying materials bake their normal detail into the colour instead of shipping a normal map."),
             new("static_variant", "Also build a static prop", ParameterKind.Boolean, "true", Description: "Adds a separate <name>_static model for models with no physics or one rigid body. It compiles as $staticprop, bakes normal detail into its textures, and uses its own material folder so it keeps VRAD's baked lighting."),
             new("static_resolution", "Static prop maximum texture size", ParameterKind.Choice, "quarter", Choices: Resolutions),
+            new("skybox_variant", "Also build a skybox prop", ParameterKind.Boolean, "true", Description: "Adds a separate <name>_skybox model for the same models as the static prop: a static prop shrunk by the skybox scale so it can stand in a 3D skybox, with no collision and its own material folder."),
+            new("skybox_scale", "Skybox scale", ParameterKind.Integer, "16", Minimum: 2, Maximum: 128, Description: "The scale set on the map's sky_camera. The skybox prop is this many times smaller than the regular one; 16 is the Source default."),
+            new("skybox_resolution", "Skybox prop maximum texture size", ParameterKind.Choice, "eighth", Choices: Resolutions),
             new("create_playermodels", "Also build a playermodel", ParameterKind.Boolean, "false", Description: "Adds a separate <name>_pm model for humanoid characters, on the ValveBiped skeleton with Garry's Mod's player animations, and lists it in the player model menu. The animation sources download once, the first time this runs."),
             new("loop_animations", "Loop animations", ParameterKind.Lines, Description: "Optional. Sequence names to play on a loop whatever the source says, one per line. * loops every sequence."),
             new("extra_skins", "Extra skins", ParameterKind.Lines, Description: "Optional. One per line: a prop's name, a colon and the skins to add, for example citadel_static: damaged. Each new skin starts as copies of the default skin's materials, ready to retexture."),
-            new("texture_sizes", "Texture sizes", ParameterKind.Lines, Description: "Optional. One per line: a model's name, a colon and the maximum texture size for it in place of the ones above, for example citadel_static: original. A second size after a comma sets its static prop on its own."),
+            new("texture_sizes", "Texture sizes", ParameterKind.Lines, Description: "Optional. One per line: a model's name, a colon and the maximum texture size for it in place of the ones above, for example citadel_static: original. A second size after a comma sets its static prop on its own, and a third its skybox prop."),
             new("material_source", "Material folder", ParameterKind.Directory, Description: "Optional. VMATs and textures for models that were exported separately."),
             new("compiler", "studiomdl", ParameterKind.File, Description: "Leave empty to use the tools.studiomdl setting."),
             new("game", "Compiler game folder", ParameterKind.Directory, Description: "The folder holding gameinfo.txt. Leave empty to look beside studiomdl."),
@@ -38,6 +41,16 @@ public sealed class ModelPortTool : ITool
         ]);
 
     private static int Resolution(string value) => TextureSize.Parse(value);
+
+    /// <summary>The skybox scale setting, or the Source default when a caller leaves it out.</summary>
+    private static int SkyboxScale(ToolArguments arguments)
+    {
+        var text = arguments.Text("skybox_scale").Trim();
+        if (text.Length == 0) return 16;
+        return int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var scale) && scale is >= 2 and <= 128
+            ? scale
+            : throw new InvalidDataException("Set the skybox scale to a whole number from 2 to 128, the scale on the map's sky_camera.");
+    }
 
     private static string Compiler(ToolContext context, ToolArguments arguments)
     {
@@ -80,6 +93,7 @@ public sealed class ModelPortTool : ITool
             Game = Game(compiler, arguments), IncludeSourceAnimations = arguments.Boolean("include_animations"), EmitNormal = arguments.Boolean("emit_normal"),
             FoliageSway = arguments.Boolean("foliage_sway"),
             Resolution = Resolution(arguments.Text("resolution")), StaticVariant = arguments.Boolean("static_variant"), StaticResolution = Resolution(arguments.Text("static_resolution")),
+            SkyboxVariant = arguments.Boolean("skybox_variant"), SkyboxResolution = Resolution(arguments.Text("skybox_resolution")), SkyboxScale = SkyboxScale(arguments),
             CreatePlayermodels = arguments.Boolean("create_playermodels"), AnimationCache = Path.Combine(context.Host.StateDirectory, "addons", "porting", "player_animations"),
             Install = arguments.Boolean("install") || arguments.Text("addon_folder").Length > 0, GmodAddons = arguments.Text("gmod_addons"), AddonFolder = arguments.Text("addon_folder"),
             ReplaceExisting = arguments.Boolean("replace_existing"),

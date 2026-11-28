@@ -25,6 +25,9 @@ public sealed partial record ModelOverrides
     /// <summary>This model's static form texture cap in place of the project's; zero keeps native size, a negative cap divides it.</summary>
     public int? StaticResolution { get; init; }
 
+    /// <summary>This model's skybox form texture cap in place of the project's; zero keeps native size, a negative cap divides it.</summary>
+    public int? SkyboxResolution { get; init; }
+
     /// <summary>Whether a sequence of this name should loop.</summary>
     public bool Loops(string sequence) => LoopSequences.Contains("*") || LoopSequences.Contains(sequence);
 
@@ -80,15 +83,18 @@ public sealed partial record ModelOverrides
         return TextureSize.TryParse(value) ?? throw new InvalidDataException($"Texture sizes: {value} must be one of {string.Join(", ", TextureSize.Choices)}");
     }
 
-    /// <summary>Reads the texture sizes setting: <c>model: size</c> for both forms, or <c>model: size, static size</c>.</summary>
-    public static Dictionary<string, (int Regular, int Static)> ParseTextureSizes(string text)
+    /// <summary>Reads the texture sizes setting: <c>model: size</c> for both forms, <c>model: size, static size</c>, or
+    /// <c>model: size, static size, skybox size</c>.</summary>
+    /// <remarks>A line without a skybox size leaves the skybox form at the project's skybox size, because a skybox prop
+    /// is drawn far smaller than either of the others.</remarks>
+    public static Dictionary<string, (int Regular, int Static, int? Skybox)> ParseTextureSizes(string text)
     {
-        var result = new Dictionary<string, (int, int)>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (model, values) in ParseModelLines(text, "Texture sizes", "size, static size"))
+        var result = new Dictionary<string, (int, int, int?)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (model, values) in ParseModelLines(text, "Texture sizes", "size, static size, skybox size"))
         {
-            if (values.Count > 2) throw new InvalidDataException($"Texture sizes: {model} takes one size, or a size and a static size");
+            if (values.Count > 3) throw new InvalidDataException($"Texture sizes: {model} takes one size, a size and a static size, or those and a skybox size");
             var regular = ParseSize(values[0]);
-            result[model] = (regular, values.Count == 2 ? ParseSize(values[1]) : regular);
+            result[model] = (regular, values.Count >= 2 ? ParseSize(values[1]) : regular, values.Count == 3 ? ParseSize(values[2]) : null);
         }
         return result;
     }
@@ -121,7 +127,8 @@ public sealed partial record ModelOverrides
             LoopSequences = ParseLoopSequences(options.LoopAnimations),
             ExtraSkins = ParseExtraSkins(options.ExtraSkins).Where(pair => Names(pair.Key, asset)).SelectMany(pair => pair.Value).ToList(),
             Resolution = sizes.Count > 0 ? sizes[0].Regular : null,
-            StaticResolution = sizes.Count > 0 ? sizes[0].Static : null
+            StaticResolution = sizes.Count > 0 ? sizes[0].Static : null,
+            SkyboxResolution = sizes.Count > 0 ? sizes[0].Skybox : null
         };
     }
 }
