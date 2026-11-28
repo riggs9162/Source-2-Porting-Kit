@@ -56,6 +56,11 @@ public sealed record WorkflowOptions
     /// <summary>Texture caps for named models, one <c>model: size</c> or <c>model: size, static size</c> line per model.</summary>
     public string TextureSizes { get; init; } = "";
 
+    /// <summary>Output names for pack resources, one <c>resource=name</c> line each, such as
+    /// <c>maps/startup/worldnodes/node000_lr0_b9_im1_cb1_vism1_mt_canal_grate01b.vmdl_c=maps/startup/b9_canal_grate01b</c>.
+    /// A map's world meshes have names too long for the 127-character model paths a static prop may have.</summary>
+    public string ModelNames { get; init; } = "";
+
     public bool Install { get; init; }
     public string GmodAddons { get; init; } = "";
 

@@ -41,6 +41,8 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
     public IReadOnlyList<PortAsset> Discover(WorkflowOptions options)
     {
         var entries = KeyValues.Lines(options.Sources).Select(line => line.Trim()).Where(line => line.Length > 0).ToList();
+        var names = KeyValues.Lines(options.ModelNames).Select(line => line.Split('=', 2)).Where(parts => parts.Length == 2)
+            .ToDictionary(parts => Resources.Relative(parts[0].Trim()), parts => parts[1].Trim(), StringComparer.OrdinalIgnoreCase);
         var (jobs, problems) = VrfExporter.BuildExportJobs(entries);
         if (problems.Count > 0) throw new InvalidDataException(string.Join("\n", problems));
         var assets = new List<PortAsset>();
@@ -54,7 +56,7 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
                 if (job.VpkFilepaths.Count == 0) throw new InvalidDataException("Select exact VMDL resources inside the VPK");
                 foreach (var name in job.VpkFilepaths)
                     foreach (var path in PackModels(source, name))
-                        assets.Add(PortAsset.Create(source, path, path));
+                        assets.Add(PortAsset.Create(source, path, names.GetValueOrDefault(path, path)));
             }
             else if (extension == ".vmdl_c") assets.Add(PortAsset.Create(source, "", Path.GetFileName(source)));
             else assets.AddRange(ExportedAssets(options, source));

@@ -211,6 +211,7 @@ public static class PortWorkflow
         Drop("skybox scale", item => item.SkyboxScale, kind => kind == "skybox");
         Drop("loop animations", item => item.LoopAnimations, kind => kind == "native");
         Drop("extra skins", item => item.ExtraSkins, kind => kind is "native" or "static" or "skybox");
+        Drop("model names", item => item.ModelNames, Built);
         Drop("texture sizes", item => item.TextureSizes, kind => kind is "materials" or "static_materials" or "skybox_materials");
         Drop("addons folder", item => Location(item.GmodAddons), kind => kind == "install");
         Drop("addon folder", item => Location(item.AddonFolder), kind => kind == "install");
