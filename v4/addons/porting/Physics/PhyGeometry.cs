@@ -23,6 +23,9 @@ public static class PhyGeometry
     private const string ResourceSuffix = ".ConvexSerializerSource.resources";
     private const string ResourceKey = "convex_serializer";
 
+    /// <summary>Serialises building the cached helper, which models compiling side by side all reach for at once.</summary>
+    private static readonly object HelperBuild = new();
+
     private static string Digest(string path)
     {
         using var stream = File.OpenRead(path);
@@ -100,20 +103,23 @@ public static class PhyGeometry
         Directory.CreateDirectory(directory);
         var executable = Path.Combine(directory, "convex_serializer.exe");
         var sourcePath = Path.Combine(directory, "convex_serializer.cs");
-        if (!IsX86Binary(executable))
+        lock (HelperBuild)
         {
-            File.WriteAllBytes(sourcePath, source);
-            var scratch = Scratch(directory, "csharp-");
-            try
+            if (!IsX86Binary(executable))
             {
-                var candidate = Path.Combine(scratch, "convex_serializer.exe");
-                Run(framework, ["/nologo", "/optimize+", "/platform:x86", "/out:" + candidate, sourcePath], directory, context, 60);
-                if (!IsX86Binary(candidate)) throw new GeometryFinalizationException("The C# compiler did not produce a complete x86 collision helper");
-                File.Move(candidate, executable, true);
-            }
-            finally
-            {
-                Directory.Delete(scratch, true);
+                File.WriteAllBytes(sourcePath, source);
+                var scratch = Scratch(directory, "csharp-");
+                try
+                {
+                    var candidate = Path.Combine(scratch, "convex_serializer.exe");
+                    Run(framework, ["/nologo", "/optimize+", "/platform:x86", "/out:" + candidate, sourcePath], directory, context, 60);
+                    if (!IsX86Binary(candidate)) throw new GeometryFinalizationException("The C# compiler did not produce a complete x86 collision helper");
+                    File.Move(candidate, executable, true);
+                }
+                finally
+                {
+                    Directory.Delete(scratch, true);
+                }
             }
         }
         return (executable, library, new JsonObject
