@@ -9,7 +9,7 @@ namespace PortingKit.Desktop;
 /// <summary>Starts work: every tool as a tile, what still needs setting up, and the latest results.</summary>
 internal sealed class HomePage : UserControl, IShownPage
 {
-    private static readonly string[] CategoryOrder = ["Models", "Materials", "Sounds"];
+    private static readonly string[] CategoryOrder = ["Models", "Maps", "Materials", "Sounds"];
     private readonly KitHost host;
     private readonly Action<string> open;
     private readonly Action<Guid> showJob;

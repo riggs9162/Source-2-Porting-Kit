@@ -19,7 +19,7 @@ internal interface IShownPage
 /// <summary>The workbench: a navigation rail, the open page, and an activity bar that follows running jobs.</summary>
 internal sealed class MainWindow : Window
 {
-    private static readonly string[] CategoryOrder = ["Materials", "Models", "Sounds"];
+    private static readonly string[] CategoryOrder = ["Maps", "Materials", "Models", "Sounds"];
 
     private readonly KitHost host;
     private readonly Dictionary<string, NavEntry> entries = [];
