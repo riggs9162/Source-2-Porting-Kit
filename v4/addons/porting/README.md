@@ -21,7 +21,8 @@ set port** (`porting/textures`), which builds materials from loose PBR textures.
 Stages talk through files, in the same layout V3 used: `extracted/<key>/` from the
 export, `modelsrc/<model>/` with a `build.json` describing the sources,
 `staged/<key>/addon/` holding one model's verified payload, and `addon/` built from
-those payloads. A static variant keeps its sources in `modelsrc/<model>/static/`.
+those payloads. A static variant keeps its sources in `modelsrc/<model>/static/`, and a skybox variant in
+`modelsrc/<model>/skybox/`.
 
 A model ships only when its compile, repairs and audits all pass. Studiomdl drops
 morphs and LOD material replacements and rebuilds collision hulls, so `Compile/`

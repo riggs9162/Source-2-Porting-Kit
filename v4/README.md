@@ -104,6 +104,15 @@ reflection masks, metal darkening, opacity, tint and emission stay. Its material
 live in their own `<namespace>_static` folder with their own texture size, and a
 failed static build never affects the regular model.
 
+**Also build a skybox prop** adds a separate `<name>_skybox` model for the same
+models, ready to place in a 3D skybox. It is the static prop shrunk with `$scale` by
+the **Skybox scale**, which should match the `scale` on the map's `sky_camera` (16 by
+default), so a skybox prop placed in the skybox looks the regular size from the
+playable map. It has no collision, never sways in the wind (tree sway moves vertices
+by world distances the shrink would exaggerate), and keeps its materials in their own
+`<namespace>_skybox` folder at their own texture size, an eighth of native by default.
+A failed skybox build never affects the regular or static model.
+
 **Also build a playermodel** adds a separate `<name>_pm` model for humanoid characters
 and lists it in the player model menu. It sits on the ValveBiped skeleton, with a
 `<name>_pm_animations` library retargeted from Garry's Mod's own player animations.
@@ -128,7 +137,8 @@ have edited in the addons folder.
 project's, one `model: size` line per model, for example `citadel_static: original`.
 A size is 512, 1024, 2048, 4096, `original`, or `half`, `quarter` or `eighth`, which
 shrink every texture to that fraction of its own size. One size covers both the model and its static prop; `model: original, 1024` sets them
-apart. Models that share a material need the same size, or packaging stops on the
+apart, and a third size, as in `model: original, 1024, 256`, sets its skybox prop. Without
+a third size the skybox prop keeps the project's skybox size. Models that share a material need the same size, or packaging stops on the
 conflicting files.
 
 ## Port materials

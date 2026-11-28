@@ -140,10 +140,13 @@ takes one entry per line:
 Rerunning a project resumes it: new `sources` join the models it already holds, and
 a changed setting reruns only the stages that use it. `plan_only` writes the stage
 plan without converting. `static_variant` adds a separate `<name>_static` model with
-its own `static_resolution`. `loop_animations` takes sequence names to loop, one per
+its own `static_resolution`. `skybox_variant` adds a `<name>_skybox` model for the same
+models, a collision-free static prop shrunk by `skybox_scale` (the map's `sky_camera`
+scale, 16 by default) with its own `skybox_resolution`. `loop_animations` takes sequence names to loop, one per
 line or `*`, and `extra_skins` takes `model: skin, skin` lines that add skins copied
 from a prop's default materials. `texture_sizes` takes `model: size` or
-`model: size, static size` lines that override the two texture caps for one model. A job that
+`model: size, static size` or `model: size, static size, skybox size` lines that
+override the texture caps for one model. A job that
 ends failed may still have produced a package: `project/port-report.md` lists each
 stage, and `project/addon/` holds every model that passed. A failed stage for one
 model never blocks the others, so read the report as well as the job status.
