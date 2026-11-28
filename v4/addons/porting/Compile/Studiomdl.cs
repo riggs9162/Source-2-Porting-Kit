@@ -47,6 +47,10 @@ public static partial class Studiomdl
 
     private static readonly string[] SdkVariables = ["VPROJECT", "SteamAppId", "SteamGameId"];
 
+    /// <summary>The longest path studiomdl can write. It uses fixed 260-character buffers, terminator included, and
+    /// crashes with an access violation after "Error writing" when an output path does not fit.</summary>
+    public const int MaxOutputPath = 259;
+
     [GeneratedRegex(@"^\s*\$(?:body|bodygroup|model)\b", RegexOptions.Multiline | RegexOptions.IgnoreCase)]
     private static partial Regex GeometryCommand();
 
@@ -92,6 +96,9 @@ public static partial class Studiomdl
         return model;
     }
 
+    /// <summary>The longest file name studiomdl writes for a compiled model, its .dx90.vtx.</summary>
+    public static string LongestOutput(string mdlPath) => Path.ChangeExtension(Path.GetFullPath(mdlPath), null) + VtxSuffixes[0];
+
     /// <summary>Where the QC's $modelname lands beneath the game's models folder.</summary>
     public static string? ModelPathFor(string qcPath, string game)
     {
@@ -136,6 +143,11 @@ public static partial class Studiomdl
             context.Log($"-game is invalid: {game} has no gameinfo.txt (and no csgo subfolder with one) - studiomdl would crash", LogLevel.Error);
             return false;
         }
+        if (ModelPathFor(qcPath, resolved) is { } planned && LongestOutput(planned) is { Length: > MaxOutputPath } longest)
+        {
+            context.Log($"studiomdl cannot write {longest}: the path is {longest.Length} characters and the compiler stops at {MaxOutputPath}. Move the project to a shorter folder.", LogLevel.Error);
+            return false;
+        }
         var output = new List<string>();
         void Collect(ProcessLine line)
         {
@@ -178,11 +190,14 @@ public static partial class Studiomdl
     /// <param name="game">The configured compiler game, mounted read-only for shared resources.</param>
     /// <param name="materialPayload">An addon payload to mount, so the compiler sees the ported materials. Each payload
     /// gets a game of its own, so models compiling side by side never rewrite each other's search paths.</param>
+    /// <remarks>Payload games sit in a short <c>cg/&lt;hash&gt;</c> folder, because every compiled file lands at the game
+    /// path plus the full model name and studiomdl cannot write past <see cref="MaxOutputPath"/> characters.</remarks>
     public static string CompilerGame(string project, string game, string? materialPayload = null)
     {
         var original = ResolveGameArgument(game) ?? throw new InvalidDataException("Set the compiler game folder containing gameinfo.txt.");
-        var shared = Path.Combine(Path.GetFullPath(project), "compiler-game");
-        var target = materialPayload is null ? shared : Path.Combine(shared, "models-" + Digest.Text(Path.GetFullPath(materialPayload).ToLowerInvariant())[..16]);
+        var target = materialPayload is null
+            ? Path.Combine(Path.GetFullPath(project), "compiler-game")
+            : Path.Combine(Path.GetFullPath(project), "cg", Digest.Text(Path.GetFullPath(materialPayload).ToLowerInvariant())[..12]);
         Directory.CreateDirectory(target);
         var mount = original.Replace('\\', '/');
         var materials = materialPayload is null ? "" : $"            Game \"{materialPayload.Replace('\\', '/')}\"\n";
