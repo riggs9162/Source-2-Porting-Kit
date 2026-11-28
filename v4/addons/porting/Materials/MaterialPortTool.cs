@@ -430,7 +430,7 @@ public sealed class MaterialPortTool : ITool
     {
         ClampSize = run.Clamp, ToolSize = run.ToolSize, NormalStorage = run.NormalStorage, Branch = "gmod", Shader = "LightmappedGeneric", Surfaceprop = surfaceprop, Decal = entry.Decal, EmitNormal = entry.Has("normal"),
         Translucent = entry.Translucent, Alphatest = entry.Alphatest, AlphatestReference = entry.AlphatestReference ?? 0.5, TwoSided = entry.TwoSided,
-        Tintable = false, NormalGreen = "flip", GlowMode = "selfillum", PhongTintMode = "off"
+        Tintable = false, NormalGreen = "flip", GlowMode = "selfillum", MetalDiffuseSuppression = MaterialDefaults.BrushMetalDiffuseSuppression
     };
 
     /// <summary>Builds the material that blends two already built layers, repeating the second one first when it tiles faster.</summary>

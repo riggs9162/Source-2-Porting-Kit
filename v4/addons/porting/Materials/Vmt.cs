@@ -24,7 +24,7 @@ public sealed record VmtResult(string Text, string Shader, OrderedDictionary<str
 /// </remarks>
 public static partial class Vmt
 {
-    private static readonly HashSet<string> Modern = ["phong_albedo_tint", "phong_exponent_factor", "envmap_fresnel_float", "blend_tint_by_base_alpha"];
+    private static readonly HashSet<string> Modern = ["phong_albedo_tint", "envmap_fresnel_float", "blend_tint_by_base_alpha"];
 
     private static readonly Dictionary<string, HashSet<string>> BranchCapabilities = new()
     {
@@ -37,7 +37,7 @@ public static partial class Vmt
         ("Textures", ["$basetexture", "$basetexture2", "$blendmodulatetexture", "%tooltexture", "$detail", "$detailscale", "$detailblendmode", "$detailblendfactor", "$bumpmap", "$bumpmap2", "$phongexponenttexture", "$texture1", "$texture2", "$texture3"]),
         ("Hammer size", ["$basetexturetransform", "$bumptransform", "$envmapmasktransform", "$decalscale"]),
         ("Shader", ["$emissionscale", "$blendemissionbycolor", "$parallaxscale", "$alphablend", "$cull"]),
-        ("Phong", ["$phong", "$phongboost", "$phongexponentfactor", "$phongtint", "$phongalbedotint", "$phongfresnelranges"]),
+        ("Phong", ["$phong", "$phongboost", "$phongexponentfactor", "$phongtint", "$phongalbedotint", "$phongalbedoboost", "$phongfresnelranges"]),
         ("Environment map", ["$envmap", "$envmapmask", "$envmaptint", "$envmapcontrast", "$envmapsaturation", "$envmapfresnel", "$normalmapalphaenvmapmask", "$basetexturenoenvmap", "$basetexture2noenvmap", "$envmaplightscale"]),
         ("Rim light", ["$rimlight", "$rimlightexponent", "$rimlightboost", "$rimmask"]),
         ("Transparency", ["$translucent", "$alphatest", "$alphatestreference", "$nocull"]),
@@ -113,6 +113,8 @@ public static partial class Vmt
     /// reads $envmaptint in gamma space, so 0.16 is really 0.018 and multiplying it in leaves about a thousandth of the cubemap.
     /// $envmaplightscale dims reflections by the lightmap, which blacks them out in a dark room, and Garry's Mod's brush shader has
     /// no $envmapfresnel. $envmapcontrast and $envmapsaturation only restated their defaults.</para>
+    /// <para>VertexLitGeneric reads $envmaptint as linear, unlike the brush shader: measured in Garry's Mod, a tint of 0.5 returns half
+    /// of a tint of one, not the fifth a gamma conversion would leave. So the reflection colour is written as it was computed.</para>
     /// <para><paramref name="mappingScale"/> is how many times larger the colour texture is than the size the maps were built with. Every
     /// texture the shader samples then repeats that many times over, so faces measured against the smaller size keep their scale and
     /// shifts; a decal shrinks by it instead. <see cref="MaterialOptions.ToolSize"/> says why.</para>
@@ -124,7 +126,7 @@ public static partial class Vmt
     /// </remarks>
     public static VmtResult FakePbr(string materialName, string materialPath, string shader = "VertexLitGeneric", string branch = "gmod", string envmap = "env_cubemap",
         MaterialStats? stats = null, bool emitBumpmap = true, bool emitPhong = true, bool emitEnvmap = true, bool hasEnvmapMask = true, string surfaceprop = "",
-        bool tintable = false, string tintModeUsed = "off", OrderedDictionary<string, string>? extra = null, (double Across, double Down)? mappingScale = null,
+        bool tintable = false, double metalDiffuseSuppression = MaterialDefaults.MetalDiffuseSuppression, OrderedDictionary<string, string>? extra = null, (double Across, double Down)? mappingScale = null,
         IReadOnlyList<string>? trailer = null)
     {
         var capabilities = Capabilities(branch);
@@ -134,7 +136,6 @@ public static partial class Vmt
         var averageRoughness = stats?.AvgRoughness ?? 0.5;
         var averageMetallic = stats?.AvgMetallic ?? 0.0;
         var roughDielectric = stats?.IsRoughDielectric ?? false;
-        var smoothness = Math.Clamp(1.0 - averageRoughness, 0.0, 1.0);
         var colour = $"{materialPath}/{materialName}_color";
         var parameters = new OrderedDictionary<string, string> { ["$basetexture"] = colour };
         var decal = extra?.GetValueOrDefault("$decal") == "1";
@@ -147,19 +148,30 @@ public static partial class Vmt
         {
             parameters["$phong"] = "1";
             parameters["$phongexponenttexture"] = $"{materialPath}/{materialName}_phong";
-            parameters["$phongboost"] = Number(Math.Clamp(0.5 + 3.0 * Math.Pow(smoothness, 2), 0.5, 3.5));
+            parameters["$phongboost"] = Number(stats?.PhongBoost ?? 1.0);
             parameters["$phongfresnelranges"] = FresnelRanges(averageMetallic);
-            if (capabilities.Contains("phong_albedo_tint")) parameters["$phongalbedotint"] = "1";
+            if (capabilities.Contains("phong_albedo_tint"))
+            {
+                parameters["$phongalbedotint"] = "1";
+                var keep = 1.0 - Math.Clamp(metalDiffuseSuppression, 0.0, 0.95);
+                if (keep < 1.0) parameters["$phongalbedoboost"] = Number(1.0 / keep);
+            }
             else parameters["$phongtint"] = "[1 1 1]";
-            if (capabilities.Contains("phong_exponent_factor")) parameters["$phongexponentfactor"] = "90";
+            if (stats?.HasMetal == true)
+            {
+                parameters["$rimlight"] = "1";
+                parameters["$rimlightexponent"] = "4";
+                parameters["$rimlightboost"] = "1";
+                parameters["$rimmask"] = "1";
+            }
         }
         if (emitEnvmap && !roughDielectric)
         {
             parameters["$envmap"] = envmap;
             if (!lightmapped)
             {
-                var tint = Math.Clamp(0.04 + 0.3 * Math.Pow(smoothness, 2), 0.04, 0.34);
-                parameters["$envmaptint"] = Vec3([tint, tint, tint]);
+                var tint = emitBumpmap ? stats?.EnvmapTint ?? [0.04, 0.04, 0.04] : [1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0];
+                parameters["$envmaptint"] = Vec3(tint.Select(channel => Math.Clamp(channel, 0.0, 1.0)));
                 parameters["$envmapcontrast"] = "0";
                 parameters["$envmapsaturation"] = "1";
             }
@@ -199,7 +211,6 @@ public static partial class Vmt
             $"Branch: {branch}   Shader: {shader}",
             $"Approximation from metallic={MaterialDefaults.Fixed(averageMetallic, 3)} roughness={MaterialDefaults.Fixed(averageRoughness, 3)}; not energy-conserving"
         };
-        if (vertexLit) header.Add($"Phong tint mode: {tintModeUsed}");
         if (vertexLit && !emitBumpmap) header.Add("No $bumpmap, and no $phong with it - a prop_static using this keeps its baked lighting");
         header.AddRange(notes);
         return new(Render(shader, parameters, header, trailer), shader, parameters, notes);
@@ -245,11 +256,13 @@ public static partial class Vmt
     }
 
     /// <summary>Picks <c>$phongfresnelranges</c> from the material's average character.</summary>
-    /// <remarks>The three numbers are the Phong response at facing, mid and grazing angles. Metals retain a stronger facing response than dielectrics, and the grazing response is bounded at one instead of amplifying rough surfaces.</remarks>
+    /// <remarks>The three numbers scale Phong, and with $envmapfresnel the cubemap, at facing, mid and grazing angles. The mask already
+    /// holds each pixel's facing reflectance, so facing is one. A metal's reflectance barely changes with angle, while a dielectric's
+    /// climbs steeply towards grazing, so a non-metal brightens to three times its facing value at the edges.</remarks>
     private static string FresnelRanges(double averageMetallic)
     {
         var metal = Math.Clamp(averageMetallic, 0.0, 1.0);
-        return Vec3([0.04 + 0.46 * metal, 0.5 + 0.25 * metal, 1.0]);
+        return Vec3([1.0, 1.5 - 0.5 * metal, 3.0 - 2.0 * metal]);
     }
 
     /// <summary>Uses LightmappedGeneric's unlit additive detail pass for separate brush emission.</summary>

@@ -262,12 +262,6 @@ public static class Textures
         return output;
     }
 
-    /// <summary>Rec.709 luminance of a linear RGB pixel, clipped.</summary>
-    public static float Luminance(float r, float g, float b) => Math.Clamp(0.2126f * r + 0.7152f * g + 0.0722f * b, 0f, 1f);
-
-    /// <summary>Per-pixel colourfulness: brightest channel minus darkest.</summary>
-    public static float Chroma(float r, float g, float b) => Math.Clamp(MathF.Max(r, MathF.Max(g, b)) - MathF.Min(r, MathF.Min(g, b)), 0f, 1f);
-
     /// <summary>Marks alpha worth reading.</summary>
     /// <remarks>
     /// Content decides it rather than the format: a DXT5 whose alpha is solid white carries no information, and claiming otherwise

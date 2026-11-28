@@ -3,23 +3,26 @@ using System.Text.RegularExpressions;
 namespace PortingKit.Addons.Porting;
 
 /// <summary>Averages the VMT writer uses to pick Phong and envmap parameters.</summary>
-public sealed record MaterialStats(double AvgRoughness, double AvgMetallic, double AvgSmoothness, bool HasMetal, bool HasReflective, bool IsRoughDielectric);
+/// <remarks><see cref="PhongBoost"/> is the specular peak the Phong mask was normalised against, and <see cref="EnvmapTint"/> the linear
+/// reflection colour that mask scales to; both come from <see cref="PbrMaps.Specular"/> so the VMT and the textures agree.</remarks>
+public sealed record MaterialStats(double AvgRoughness, double AvgMetallic, double AvgSmoothness, bool HasMetal, bool HasReflective, bool IsRoughDielectric)
+{
+    public double PhongBoost { get; init; } = 1.0;
+    public double[] EnvmapTint { get; init; } = [0.04, 0.04, 0.04];
+}
 
 /// <summary>Bakes PBR inputs into the channel layout the stock Source 1 shaders sample.</summary>
 /// <remarks>
 /// Source 2 authors albedo, normal, roughness, metallic and AO as separate maps for a physically based shader. Source 1 has no metallic
 /// workflow: it has Phong, a cubemap and a rim term, each reading one channel of one texture. <c>_color</c> holds albedo with AO
 /// baked in and metal darkened, alpha carrying opacity or tint mask. <c>_normal</c> holds the tangent normal with the Phong mask in
-/// alpha. <c>_phong</c> holds the exponent in R and metallic in G. <c>_envmask</c> holds a coloured reflection tint. The approximation
-/// is not energy-conserving and never can be, because Source 1 lights diffuse and specular independently, so the metal split is
-/// faked by darkening albedo and pushing the difference into Phong and the cubemap. All arithmetic is single precision in the same
-/// order as the array code, so the 8-bit results are identical.
+/// alpha. <c>_phong</c> holds the exponent in R, metallic in G and the rim mask in A. <c>_envmask</c> holds a coloured reflection mask
+/// for shaders that read one beside no bumpmap. The approximation is not energy-conserving and never can be, because Source 1 lights
+/// diffuse and specular independently, so the metal split is faked by darkening albedo and pushing the difference into Phong, the
+/// cubemap and the rim light.
 /// </remarks>
 public static partial class PbrMaps
 {
-    /// <summary>Floor used when dividing by linear albedo luminance, so dark pixels do not blow up the compensated mask. It matches the dielectric baseline.</summary>
-    public const float TintDivideFloor = 0.04f;
-
     private const int SumBlock = 128;
 
     private static readonly HashSet<string> OpenglTokens = ["opengl", "gl", "ogl", "normalgl", "normal_opengl", "normalopengl", "yup", "y+", "plusy"];
@@ -139,6 +142,74 @@ public static partial class PbrMaps
         return new(averageRoughness, averageMetallic, 1.0 - averageRoughness, hasMetal, hasReflective, averageMetallic < 0.05 && averageRoughness > 0.75);
     }
 
+    /// <summary>Reflectance at normal incidence the Phong mask gives a non-metal, relative to a metal's one.</summary>
+    /// <remarks>Physically a dielectric reflects 0.04 to a metal's 0.5 to 1. Source 1 Phong is not normalised and has no area lights, so
+    /// at that ratio plastic, paint and rubber lose their highlight entirely; this keeps a visible but clearly weaker one.</remarks>
+    public const float DielectricSpecular = 0.15f;
+
+    /// <summary>Linear reflectance a non-metal's cubemap reflection is built from.</summary>
+    private const float DielectricReflectance = 0.04f;
+
+
+    /// <summary>The Phong exponent that matches a GGX roughness.</summary>
+    /// <remarks>GGX alpha is roughness squared, and the Blinn-Phong exponent with the same highlight width is 2/alpha^2 - 2. Source 1's
+    /// Phong reflects the light vector instead of using the half vector, which is a quarter of that exponent for the same lobe. The
+    /// dx9 shaders map the exponent texture's red channel to 1 + 149 * red, so the result is held to that range.</remarks>
+    public static float PhongExponent(float roughness)
+    {
+        var alpha = MathF.Max(roughness * roughness, 0.03f);
+        return Math.Clamp((2f / (alpha * alpha) - 2f) / 4f, 1f, 150f);
+    }
+
+    /// <summary>The peak brightness of a pixel's highlight, before the material's Phong boost divides it out.</summary>
+    /// <remarks>A normalised lobe's peak grows with its exponent, (n + 2) / 8 for Phong, so a tight highlight is brighter as well as smaller,
+    /// as it is in Source 2. Source 1 Phong has no normalisation, so it has to be baked into the mask, with the brightest pixels setting
+    /// $phongboost. Without it every pixel peaks at the same value whatever its roughness, which reads as plastic.</remarks>
+    private static float SpecularEnergy(float roughness, float metallic) => (DielectricSpecular + (1f - DielectricSpecular) * metallic) * (PhongExponent(roughness) + 2f) / 8f;
+
+    /// <summary>Works out the Phong boost and the cubemap colour for a material, from the same maps its bakes use.</summary>
+    /// <remarks>
+    /// <para>The boost is the 99th percentile of <see cref="SpecularEnergy"/>, at least one and at most twenty, so a few hot pixels do not
+    /// dim everything else and the mask still uses its full range.</para>
+    /// <para>The cubemap reflection is mix(0.04, albedo, metallic) times smoothness^1.5 and AO, Source 2's split between a dielectric baseline
+    /// and a metal reflecting its own colour. The shader multiplies the cubemap by the Phong mask and one $envmaptint, so the tint is the
+    /// reflection summed over the surface divided by the mask summed over it: on average the engine then reflects what Source 2 would,
+    /// and gold reflects gold.</para>
+    /// </remarks>
+    public static MaterialStats Specular(MaterialStats stats, FloatImage color, FloatImage? ao, FloatImage? roughness, FloatImage? metallic, double strength)
+    {
+        var linear = LinearColour(color);
+        int height = linear.Height, width = linear.Width, pixels = height * width;
+        var rough = ScalarMap(roughness, height, width, 0.5f);
+        var metal = ScalarMap(metallic, height, width, 0f);
+        var occlusion = ScalarMap(ao, height, width, 1f);
+        const int Bins = 4096;
+        const float Top = 20f;
+        var histogram = new int[Bins];
+        var energy = new float[pixels];
+        for (var i = 0; i < pixels; i++)
+        {
+            energy[i] = SpecularEnergy(rough.Data[i], metal.Data[i]);
+            histogram[Math.Min(Bins - 1, (int)(energy[i] / Top * Bins))]++;
+        }
+        var bin = Bins - 1;
+        for (var seen = 0; bin > 0 && (seen += histogram[bin]) < pixels / 100; bin--) { }
+        var boost = Math.Clamp((bin + 1) * Top / Bins, 1f, Top);
+        var scale = (float)Math.Max(0.0, strength) / boost;
+        double maskSum = 0.0;
+        Span<double> reflection = stackalloc double[3];
+        for (var i = 0; i < pixels; i++)
+        {
+            var mask = Math.Clamp(energy[i] * occlusion.Data[i] * scale, 0f, 1f);
+            maskSum += mask;
+            var gloss = MathF.Pow(Math.Clamp(1f - rough.Data[i], 0f, 1f), 1.5f) * occlusion.Data[i];
+            for (var c = 0; c < 3; c++) reflection[c] += (DielectricReflectance + (linear.Data[i * 3 + c] - DielectricReflectance) * metal.Data[i]) * gloss;
+        }
+        var tint = new double[3];
+        for (var c = 0; c < 3; c++) tint[c] = maskSum > 1e-3 * pixels ? Math.Clamp(reflection[c] / maskSum, 0.0, 1.0) : DielectricReflectance;
+        return stats with { PhongBoost = boost, EnvmapTint = tint };
+    }
+
     /// <summary>Samples signed tangent normals bilinearly, without gamma or alpha mixing, at the output size.</summary>
     private static float[] NormalDetailRows(FloatImage normal, int height, int width)
     {
@@ -234,26 +305,19 @@ public static partial class PbrMaps
         return rgb;
     }
 
-    private static float[] Chromas(FloatImage linear)
-    {
-        var values = new float[linear.Height * linear.Width];
-        for (var i = 0; i < values.Length; i++) values[i] = Textures.Chroma(linear.Data[i * 3], linear.Data[i * 3 + 1], linear.Data[i * 3 + 2]);
-        return values;
-    }
-
     /// <summary>Bakes the <c>_color</c> basetexture: RGB with AO and metal darkening, plus alpha.</summary>
     /// <remarks>
     /// <para>RGB is AO-multiplied and darkened where the surface is metallic, because Source 1 has no metallic energy split and a metal
-    /// keeping its full albedo reads as bright plastic.</para>
+    /// keeping its full albedo reads as bright plastic. The darkening is partial: the cubemap and Phong give back only part of what a
+    /// metal reflects in Source 2, so removing all of its diffuse leaves it near black.</para>
     /// <para>Alpha carries, in priority order, translucency so $translucent and $alphatest see the authored opacity, then the tint mask
     /// for opaque colourable props via $blendtintbybasealpha, then the colour texture's own alpha or opaque. Transparency always wins
     /// the channel, because Source 1 cannot honour both a blend and a masked tint. <paramref name="tintAmount"/> scales the mask.</para>
-    /// <para><paramref name="coloredMetalRelief"/> reduces suppression on chromatic pixels so gold and copper keep more albedo, while
-    /// grayscale metals always take the full factor. <paramref name="normalDetail"/> optionally bakes fixed relief into linear RGB, with
-    /// alpha untouched and the self-illumination mask suppressing it.</para>
+    /// <para><paramref name="normalDetail"/> optionally bakes fixed relief into linear RGB, with alpha untouched and the
+    /// self-illumination mask suppressing it.</para>
     /// </remarks>
     public static ByteImage BakeBasetexture(FloatImage color, FloatImage? ao, FloatImage? metallic, double aoStrength = 0.7, double aoBokehStrength = 0.35,
-        double metalDiffuseSuppression = MaterialDefaults.MetalDiffuseSuppression, double coloredMetalRelief = MaterialDefaults.ColoredMetalRelief,
+        double metalDiffuseSuppression = MaterialDefaults.MetalDiffuseSuppression,
         FloatImage? translucency = null, FloatImage? tintmask = null, double? tintAmount = null, FloatImage? normalDetail = null,
         double normalDetailStrength = 0.25, bool invertNormalGreen = false, FloatImage? selfillum = null)
     {
@@ -277,13 +341,10 @@ public static partial class PbrMaps
             linear.Data[i * 3 + 1] *= occlusion;
             linear.Data[i * 3 + 2] *= occlusion;
         }
-        var relief = (float)Math.Clamp(coloredMetalRelief, 0.0, 1.0);
         var suppression = (float)metalDiffuseSuppression;
-        var chroma = relief > 0f ? Chromas(linear) : null;
         for (var i = 0; i < pixels; i++)
         {
-            var amount = chroma is null ? suppression : suppression * (1f - relief * chroma[i]);
-            var keep = 1f - amount * metalValues.Data[i];
+            var keep = 1f - suppression * metalValues.Data[i];
             linear.Data[i * 3] *= keep;
             linear.Data[i * 3 + 1] *= keep;
             linear.Data[i * 3 + 2] *= keep;
@@ -313,49 +374,21 @@ public static partial class PbrMaps
 
     private static byte Quantize(float value) => (byte)(Math.Clamp(value, 0f, 1f) * 255f);
 
-    /// <summary>The bumpmap alpha that drives $phong.</summary>
+    /// <summary>The bumpmap alpha that drives $phong, and the cubemap with it.</summary>
     /// <remarks>
-    /// <para>The base formula is Fresnel-ish: smooth metals reflect strongly, dielectrics keep a 0.04 floor. <paramref name="strength"/>
-    /// scales the result; the unscaled mask reads far too hot in engine, and zero disables Phong.</para>
-    /// <para><paramref name="tintMode"/> compensates for $phongalbedotint, where the engine multiplies Phong by the basetexture at runtime.
-    /// <c>off</c> does nothing. <c>selective</c> gives only coloured metallic pixels divide-by-luminance compensation and suppresses
-    /// dielectrics towards zero so their specular does not pick up an albedo cast, the cubemap providing their reflection instead.
-    /// <c>blanket</c> divides everywhere. When compensating, the suppression values must match the basetexture bake, otherwise the
-    /// division is against a basetexture the engine never samples.</para>
+    /// Each pixel's highlight peak (<see cref="SpecularEnergy"/>) times AO, divided by the material's <paramref name="boost"/>, which the
+    /// VMT writes back as $phongboost. A metal's colour is not in here: the exponent texture's green channel lets $phongalbedotint tint
+    /// it, and $phongalbedoboost undoes the basetexture's metal darkening, so nothing is divided by albedo and dark pixels do not blow
+    /// out. <paramref name="strength"/> scales the whole mask; zero disables Phong.
     /// </remarks>
-    public static FloatImage PhongMask(FloatImage? roughness, FloatImage? metallic, FloatImage? ao, int height, int width, double strength = 0.5, FloatImage? color = null,
-        string tintMode = "off", double metalDiffuseSuppression = MaterialDefaults.MetalDiffuseSuppression, double coloredMetalRelief = MaterialDefaults.ColoredMetalRelief)
+    public static FloatImage PhongMask(FloatImage? roughness, FloatImage? metallic, FloatImage? ao, int height, int width, double boost, double strength = 1.0)
     {
         var aoValues = ScalarMap(ao, height, width, 1f);
         var rough = ScalarMap(roughness, height, width, 0.5f);
         var metal = ScalarMap(metallic, height, width, 0f);
         var mask = new FloatImage(height, width, 1);
-        var pixels = height * width;
-        for (var i = 0; i < pixels; i++) mask.Data[i] = (1f - rough.Data[i]) * (0.04f + 0.96f * metal.Data[i]) + 0.04f * (1f - metal.Data[i]);
-        var mode = string.IsNullOrEmpty(tintMode) ? "off" : tintMode.ToLowerInvariant();
-        if (mode != "off" && color is not null)
-        {
-            var linear = LinearColour(color);
-            var relief = (float)Math.Clamp(coloredMetalRelief, 0.0, 1.0);
-            var chroma = relief > 0f || mode == "selective" ? Chromas(linear) : null;
-            var suppression = (float)metalDiffuseSuppression;
-            for (var i = 0; i < pixels; i++)
-            {
-                var amount = relief > 0f ? suppression * (1f - relief * chroma![i]) : suppression;
-                var keep = 1f - amount * metal.Data[i];
-                var luma = MathF.Max(Textures.Luminance(linear.Data[i * 3] * keep, linear.Data[i * 3 + 1] * keep, linear.Data[i * 3 + 2] * keep), TintDivideFloor);
-                var compensated = mask.Data[i] / luma;
-                if (mode == "selective")
-                {
-                    var weight = Math.Clamp(metal.Data[i] * chroma![i], 0f, 1f);
-                    var dielectric = (1f - rough.Data[i]) * (0.04f + 0.96f * metal.Data[i]) * metal.Data[i];
-                    mask.Data[i] = dielectric * (1f - weight) + compensated * weight;
-                }
-                else mask.Data[i] = compensated;
-            }
-        }
-        var scale = (float)Math.Max(0.0, strength);
-        for (var i = 0; i < pixels; i++) mask.Data[i] = Math.Clamp(mask.Data[i] * aoValues.Data[i] * scale, 0f, 1f);
+        var scale = (float)(Math.Max(0.0, strength) / Math.Max(1.0, boost));
+        for (var i = 0; i < height * width; i++) mask.Data[i] = Math.Clamp(SpecularEnergy(rough.Data[i], metal.Data[i]) * aoValues.Data[i] * scale, 0f, 1f);
         return mask;
     }
 
@@ -388,11 +421,10 @@ public static partial class PbrMaps
     /// <summary>Packs the <c>_normal</c> bumpmap: RGB tangent normal, alpha Phong mask.</summary>
     /// <remarks>With <paramref name="includePhong"/> off the alpha is left opaque, a well-formed VTF making no specular claim.</remarks>
     public static ByteImage BakeBumpmap(FloatImage normal, FloatImage? ao, FloatImage? metallic, FloatImage? roughness, bool invertGreen = false, bool includePhong = true,
-        double phongStrength = 0.5, FloatImage? color = null, string tintMode = "off", double metalDiffuseSuppression = MaterialDefaults.MetalDiffuseSuppression,
-        double coloredMetalRelief = MaterialDefaults.ColoredMetalRelief)
+        double phongBoost = 1.0, double phongStrength = 1.0)
     {
         int height = normal.Height, width = normal.Width;
-        var alpha = includePhong ? PhongMask(roughness, metallic, ao, height, width, phongStrength, color, tintMode, metalDiffuseSuppression, coloredMetalRelief) : null;
+        var alpha = includePhong ? PhongMask(roughness, metallic, ao, height, width, phongBoost, phongStrength) : null;
         var output = new ByteImage(height, width, 4);
         for (var i = 0; i < height * width; i++)
         {
@@ -438,24 +470,26 @@ public static partial class PbrMaps
         return output;
     }
 
-    /// <summary>The <c>_phong</c> exponent texture: R exponent, G metallic, B zero, A one.</summary>
+    /// <summary>The <c>_phong</c> exponent texture: R exponent, G albedo tint, B zero, A rim mask.</summary>
     /// <remarks>
-    /// R is (1 - roughness) ^ gamma scaled by the Phong strength, so a lower strength yields a softer response rather than only a dimmer
-    /// mask. There is no AO here on purpose: the exponent controls highlight tightness, and occluding a highlight by broadening it is
-    /// not what AO means. AO acts on the Phong mask instead, which controls strength.
+    /// <para>R is <see cref="PhongExponent"/> stored as the dx9 shaders read it back, (exponent - 1) / 149. No $phongexponentfactor goes
+    /// with it: Garry's Mod's dx9 stdshader has no such parameter, so the texture alone sets the exponent. There is no AO here on
+    /// purpose: the exponent controls highlight tightness, and occluding a highlight by broadening it is not what AO means.</para>
+    /// <para>G is metallic, which $phongalbedotint reads as how much the highlight takes the basetexture's colour, so metal highlights
+    /// are coloured and plastic ones white. A is the $rimmask: metal times AO, so the rim's fake environment light lands on metal,
+    /// which has almost no diffuse left to carry it, and stays out of crevices.</para>
     /// </remarks>
-    public static ByteImage BakePhongExponent(FloatImage? roughness, FloatImage? metallic, int height, int width, double glossGamma = 2.0, double phongStrength = 0.5)
+    public static ByteImage BakePhongExponent(FloatImage? roughness, FloatImage? metallic, FloatImage? ao, int height, int width)
     {
         var rough = ScalarMap(roughness, height, width, 0.5f);
         var metal = ScalarMap(metallic, height, width, 0f);
+        var occlusion = ScalarMap(ao, height, width, 1f);
         var output = new ByteImage(height, width, 4);
-        var scale = (float)Math.Max(0.0, phongStrength);
         for (var i = 0; i < height * width; i++)
         {
-            var exponent = Math.Clamp(Power(Math.Clamp(1f - rough.Data[i], 0f, 1f), glossGamma) * scale, 0f, 1f);
-            output.Data[i * 4] = Quantize(exponent);
+            output.Data[i * 4] = Quantize((PhongExponent(rough.Data[i]) - 1f) / 149f);
             output.Data[i * 4 + 1] = Quantize(metal.Data[i]);
-            output.Data[i * 4 + 3] = 255;
+            output.Data[i * 4 + 3] = Quantize(metal.Data[i] * occlusion.Data[i]);
         }
         return output;
     }
@@ -463,7 +497,7 @@ public static partial class PbrMaps
     private static float Power(float value, double exponent) => exponent == 2.0 ? value * value : MathF.Pow(value, (float)exponent);
 
     /// <summary>The <c>_envmask</c> texture: a coloured $envmapmask for metal tint fakery.</summary>
-    /// <remarks>Reflection colour is mix(0.04, albedo, metallic), the dielectric baseline for non-metals and the albedo itself for metals, which is what makes gold reflect gold, scaled by smoothness and AO.</remarks>
+    /// <remarks>Reflection colour is mix(0.04, albedo, metallic), the dielectric baseline for non-metals and the albedo itself for metals, which is what makes gold reflect gold, scaled by smoothness and AO. It is stored three times brighter so dark reflections keep their 8-bit precision, and a model VMT reading it takes an $envmaptint of a third to undo that.</remarks>
     public static ByteImage BakeEnvmapMask(FloatImage color, FloatImage? ao, FloatImage? metallic, FloatImage? roughness, double envmaskGamma = 1.5)
     {
         var mask = LinearColour(color);
@@ -616,14 +650,17 @@ public static partial class PbrMaps
     }
 
     /// <summary>Recovers roughness from a <c>_phong</c> red channel.</summary>
-    /// <remarks>The exact inverse of the exponent bake, given the same two settings. Values the bake clipped come back at the clip boundary, so a fully rough material round-trips to one rather than to noise.</remarks>
-    public static FloatImage UnbakeRoughness(FloatImage phongRed, double phongStrength = 0.5, double glossGamma = 2.0)
+    /// <remarks>The inverse of <see cref="PhongExponent"/>: roughness = sqrt(alpha), alpha = sqrt(2 / (4n + 2)). The bake clamps the
+    /// exponent, so roughness below about 0.17 comes back at that floor and a fully rough material at one.</remarks>
+    public static FloatImage UnbakeRoughness(FloatImage phongRed)
     {
         var output = new FloatImage(phongRed.Height, phongRed.Width, 1);
-        var divisor = (float)Math.Max(1e-4, phongStrength);
-        var exponent = (float)(1.0 / Math.Max(0.01, glossGamma));
         for (var i = 0; i < output.Data.Length; i++)
-            output.Data[i] = Math.Clamp(1f - MathF.Pow(Math.Clamp(phongRed.Data[i] / divisor, 0f, 1f), exponent), 0f, 1f);
+        {
+            var exponent = 1f + 149f * Math.Clamp(phongRed.Data[i], 0f, 1f);
+            var alpha = MathF.Sqrt(2f / (4f * exponent + 2f));
+            output.Data[i] = Math.Clamp(MathF.Sqrt(alpha), 0f, 1f);
+        }
         return output;
     }
 

@@ -131,7 +131,7 @@ public sealed class TextureSetPortTool : ITool
         options.Shader = "LightmappedGeneric";
         options.NormalStorage = NormalStorage.Half;
         options.GlowMode = "selfillum";
-        options.PhongTintMode = "off";
+        options.MetalDiffuseSuppression = MaterialDefaults.BrushMetalDiffuseSuppression;
         return options;
     }
 }

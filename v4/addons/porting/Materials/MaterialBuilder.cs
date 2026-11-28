@@ -124,12 +124,11 @@ public sealed class MaterialOptions
     /// <summary>How much AO to take back where the glow mask marks the surface as emissive; one removes it there entirely.</summary>
     public double EmissiveAoRelief { get; set; } = 1.0;
 
-    public double GlossGamma { get; set; } = 2.0;
     public double MetalDiffuseSuppression { get; set; } = MaterialDefaults.MetalDiffuseSuppression;
     public double EnvmaskGamma { get; set; } = 1.5;
-    public double PhongStrength { get; set; } = 0.75;
-    public string PhongTintMode { get; set; } = "selective";
-    public double ColoredMetalRelief { get; set; } = MaterialDefaults.ColoredMetalRelief;
+
+    /// <summary>Scales the Phong and cubemap mask; one is the physically derived level, zero turns Phong off.</summary>
+    public double PhongStrength { get; set; } = 1.0;
 
     /// <summary>The longest edge Hammer, vbsp and hotspots should see on a brush texture. Zero uses its real size.</summary>
     /// <remarks><para>A brush face stores its scale and shifts in texture pixels, and Hammer++, vbsp and the game all divide them by the size
@@ -273,8 +272,6 @@ public sealed record LoadedMaps(FloatImage Color, FloatImage Normal, int Width, 
 /// <summary>How to turn a built Fake PBR material back into editable PBR maps.</summary>
 public sealed class ExtractOptions
 {
-    public double GlossGamma { get; set; } = 2.0;
-    public double PhongStrength { get; set; } = 0.75;
     public double MetalDiffuseSuppression { get; set; } = MaterialDefaults.MetalDiffuseSuppression;
 
     /// <summary>Undoes the metal darkening in the basetexture.</summary>
@@ -550,16 +547,13 @@ public static class MaterialBuilder
         var phongDrop = options.Unlit ? "an unlit surface has no specular" : emitPhong ? "" : "no roughness or metallic signal";
         if (emitPhong && !options.EmitNormal) (emitPhong, phongDrop) = (false, "shipped without a normal map");
         if (emitPhong && options.Shader == "LightmappedGeneric") (emitPhong, phongDrop) = (false, "the brush shader reads no Phong exponent texture");
-        var capabilities = Vmt.Capabilities(options.Branch);
-        var tintMode = capabilities.Contains("phong_albedo_tint") ? options.PhongTintMode : "off";
-        if (options.PhongTintMode != "off" && tintMode == "off") context.Log($"Branch '{options.Branch}' has no $phongalbedotint; Phong tint compensation off");
         var compute = options.GenerateVtf;
         context.Log("Loading inputs");
         var maps = LoadMaps(source, options, context);
         result.Width = maps.Width;
         result.Height = maps.Height;
         context.Log($"Working resolution {maps.Width}x{maps.Height}");
-        result.Stats = PbrMaps.Stats(maps.Roughness, maps.Metallic, maps.Height, maps.Width);
+        result.Stats = PbrMaps.Specular(PbrMaps.Stats(maps.Roughness, maps.Metallic, maps.Height, maps.Width), maps.Color, maps.Ao, maps.Roughness, maps.Metallic, options.PhongStrength);
         if (source.OpacityScale is { } opacityScale && opacityScale != 1.0 && maps.Translucency is { } opacity)
         {
             for (var i = 0; i < opacity.Data.Length; i++) opacity.Data[i] = Math.Clamp(opacity.Data[i] * (float)opacityScale, 0f, 1f);
@@ -600,23 +594,21 @@ public static class MaterialBuilder
             context.Check();
             context.Log("Baking basetexture");
             if (tintable && maps.Tintmask is null) context.Log("  no tint mask - the whole surface will take the render colour");
-            var relief = tintMode != "off" ? options.ColoredMetalRelief : 0.0;
             var invertGreen = PbrMaps.ShouldInvertGreen(options.NormalGreen, source.Normal?.Path);
-            basetexture = PbrMaps.BakeBasetexture(maps.Color, ao, maps.Metallic, options.AoStrength, options.AoBokehStrength, options.MetalDiffuseSuppression, relief, maps.Translucency,
+            basetexture = PbrMaps.BakeBasetexture(maps.Color, ao, maps.Metallic, options.AoStrength, options.AoBokehStrength, options.MetalDiffuseSuppression, maps.Translucency,
                 tintable ? maps.Tintmask : null, source.ModelTintAmount, bakeDetail ? maps.Normal : null, options.NormalDetailStrength, invertGreen, maps.Selfillum);
             context.Check();
             if (emitBumpmap)
             {
-                context.Log("Packing bumpmap" + (emitPhong ? $" (Phong mask, tint {tintMode})" : " (no Phong mask)"));
+                context.Log("Packing bumpmap" + (emitPhong ? $" (Phong mask, boost {Fmt.G(result.Stats.PhongBoost)})" : " (no Phong mask)"));
                 context.Log("  green channel: " + (invertGreen ? "flipped for Source 1" : "kept as authored"));
-                normal = PbrMaps.BakeBumpmap(maps.Normal, ao, maps.Metallic, maps.Roughness, invertGreen, emitPhong, options.PhongStrength, tintMode != "off" ? maps.Color : null,
-                    tintMode, options.MetalDiffuseSuppression, relief);
+                normal = PbrMaps.BakeBumpmap(maps.Normal, ao, maps.Metallic, maps.Roughness, invertGreen, emitPhong, result.Stats.PhongBoost, options.PhongStrength);
             }
             context.Check();
             if (emitPhong)
             {
                 context.Log("Baking Phong exponent");
-                phong = PbrMaps.BakePhongExponent(maps.Roughness, maps.Metallic, maps.Height, maps.Width, options.GlossGamma, options.PhongStrength);
+                phong = PbrMaps.BakePhongExponent(maps.Roughness, maps.Metallic, ao, maps.Height, maps.Width);
                 if (PbrMaps.IsEffectivelyBlack(phong))
                 {
                     phong = null;
@@ -692,7 +684,7 @@ public static class MaterialBuilder
                 if (tintable && extra.GetValueOrDefault("$selfillum") == "1")
                     result.Notes.Add("$selfillum breaks the $blendtintbybasealpha combo - switch the glow mode to Emissive Blend to keep the prop colourable");
                 result.Vmt = Vmt.FakePbr(name, materialPath, options.Shader, options.Branch, options.Envmap, result.Stats, emitBumpmap && (normal is not null || !compute), emitPhong, emitEnvmap,
-                    envmask is not null || !compute, options.Surfaceprop, tintable, tintMode, extra, mappingScale,
+                    envmask is not null || !compute, options.Surfaceprop, tintable, options.MetalDiffuseSuppression, extra, mappingScale,
                     ScrollProxies(options, emitBumpmap && (normal is not null || !compute), result.Notes));
                 result.Notes.AddRange(result.Vmt.Notes);
                 if (source.GlassMaxOpacity is not null)
@@ -953,7 +945,7 @@ public static class MaterialBuilder
         if (phong is not null)
         {
             var red = Textures.ToFloat(phong.Channel(0));
-            var roughness = PbrMaps.UnbakeRoughness(red, options.PhongStrength, options.GlossGamma);
+            var roughness = PbrMaps.UnbakeRoughness(red);
             metallic = Textures.ToFloat(phong.Channel(1)).Clipped();
             written.Add(Textures.SaveScalarPng(roughness, Path.Combine(outputDir, name + "_roughness.png")));
             written.Add(Textures.SaveScalarPng(metallic, Path.Combine(outputDir, name + "_metallic.png")));
