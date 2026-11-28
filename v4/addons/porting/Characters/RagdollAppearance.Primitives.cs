@@ -255,12 +255,20 @@ public static partial class RagdollAppearance
     }
 
     /// <summary>Joins glTF mesh identities to CTRL entries, refusing ambiguous name joins.</summary>
+    /// <remarks>Source 2 Viewer 21 names each glTF mesh after the model file's stem and the authored mesh, as in
+    /// newspaper_single_1.newspaper_single_1_2. That prefix is removed only when the remainder is an authored LOD0 name.</remarks>
     private static Dictionary<int, List<AppearancePrimitive>> AuthoredMeshLookup(JsonObject fidelity, IReadOnlyList<AppearancePrimitive> primitives)
     {
+        var authored = fidelity.Need("meshes").Arr().Where(mesh => (mesh.Need("lod_mask").Lng() & 1) != 0).Select(mesh => mesh.Need("name").Str()).ToHashSet(StringComparer.Ordinal);
+        var resource = fidelity.Get("resource").Str().Replace('\\', '/');
+        var stemPrefix = Path.GetFileNameWithoutExtension(resource[(resource.LastIndexOf('/') + 1)..]) + ".";
         var exported = new Dictionary<string, List<AppearancePrimitive>>(StringComparer.Ordinal);
         foreach (var primitive in primitives)
         {
-            if (!exported.TryGetValue(primitive.MeshName, out var list)) exported[primitive.MeshName] = list = [];
+            var key = primitive.MeshName;
+            if (!authored.Contains(key) && stemPrefix.Length > 1 && key.StartsWith(stemPrefix, StringComparison.Ordinal) && authored.Contains(key[stemPrefix.Length..]))
+                key = key[stemPrefix.Length..];
+            if (!exported.TryGetValue(key, out var list)) exported[key] = list = [];
             list.Add(primitive);
         }
         var names = new HashSet<string>(StringComparer.Ordinal);
