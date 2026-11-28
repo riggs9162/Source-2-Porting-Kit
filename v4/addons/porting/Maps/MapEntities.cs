@@ -37,12 +37,13 @@ public sealed class MapConversionInputs
 /// </remarks>
 public static class MapEntities
 {
-    /// <summary>Calibration against Half-Life: Alyx's own render of its menu scene, matched in Mallet's lighting preview.
-    /// An ortho light's brightness reads as five times what the same number means for a point light, the sky's bounce
-    /// colour lights about a quarter as much as its value suggests, and the fog, which Source 2 shades with the sky and
-    /// then exposes, lands at 85 percent of the sky's horizon colour.</summary>
-    private const double OrthoBrightness = 0.2;
-    private const double AmbientBrightness = 0.26;
+    /// <summary>Calibration against Half-Life: Alyx's own renders of its menu scene, matched region by region in Mallet's
+    /// lighting preview: Source 2 Viewer's render with exposure 1 for the lights, and the game's menu for the fog. Point
+    /// and spot lights land at twice their converted value, ortho lights at about two thirds, the sky's bounce colour at about half,
+    /// and the fog, which Source 2 shades with the sky and then exposes, at 85 percent of the sky's horizon colour.</summary>
+    private const double PointBrightness = 2;
+    private const double OrthoBrightness = 0.65;
+    private const double AmbientBrightness = 0.52;
     public const double FogBrightness = 0.85;
 
     private static readonly HashSet<string> Dropped = new(StringComparer.OrdinalIgnoreCase)
@@ -174,7 +175,7 @@ public static class MapEntities
         if (attenuated)
         {
             var (constant, linear, quadratic) = Attenuation(entity);
-            brightness /= Math.Max(1, constant + linear * 100 + quadratic * 10000);
+            brightness *= PointBrightness / Math.Max(1, constant + linear * 100 + quadratic * 10000);
         }
         return $"{Rgb(color)} {Vmf.Number(brightness)}";
     }
@@ -235,12 +236,12 @@ public static class MapEntities
     /// instead of everything below the light. 1024 keeps the spot inside a map of usual height.</summary>
     private const double OrthoSetBack = 1024;
 
-    /// <summary>The spot cone that covers an ortho light's box where it lands, seen from the set-back point: the box's
-    /// mean half size over the distance to the middle of the range it was baked for, with a soft inner cone like the
+    /// <summary>The spot cone of an ortho light's bright core where it lands, seen from the set-back point: a quarter of
+    /// the box's larger side, since its soft cookie fades the outer half, over the distance to the middle of the range it was baked for, with a soft inner cone like the
     /// box's soft cookie.</summary>
     private static (double Outer, double Inner) OrthoCone(MapEntity entity)
     {
-        var half = Math.Sqrt(entity.Number("ortholightwidth", 512) * entity.Number("ortholightheight", 512)) / 2;
+        var half = Math.Max(entity.Number("ortholightwidth", 512), entity.Number("ortholightheight", 512)) / 4;
         var near = entity.Number("precomputedminrange", 0);
         var far = entity.Number("precomputedmaxrange", entity.Number("range", 1000));
         var outer = Math.Clamp(Fmt.Degrees(Math.Atan2(half, OrthoSetBack + Math.Max(1, (near + far) / 2))), 2, 85);
