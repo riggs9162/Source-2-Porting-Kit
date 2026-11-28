@@ -149,7 +149,9 @@ public static partial class VrfExporter
 
     /// <summary>Lays the staged output out as a Source 1 project root.</summary>
     /// <remarks>The inner <c>models</c> and <c>materials</c> levels are dropped as redundant under folders already
-    /// named <c>modelsrc</c> and <c>materialsrc</c>. Existing targets merge.</remarks>
+    /// named <c>modelsrc</c> and <c>materialsrc</c>. Existing targets merge. Models compiled outside <c>models/</c>,
+    /// such as a map's world meshes under <c>maps/&lt;map&gt;/worldnodes/</c>, keep their full path under
+    /// <c>modelsrc</c> so their names cannot collide with real props.</remarks>
     public static void ReorganizeToProjectLayout(string staging, string output, PortContext context)
     {
         foreach (var (source, targetName, noun) in new[] { ("models", "modelsrc", "model"), ("materials", "materialsrc", "material") })
@@ -163,6 +165,18 @@ public static partial class VrfExporter
             var target = Path.Combine(output, targetName);
             context.Log($"Reorganized {MoveTreeInto(from, target, context)} {noun} file(s) -> {target}");
         }
+        foreach (var from in Directory.GetDirectories(staging).Where(HoldsLooseModels))
+        {
+            var target = Path.Combine(output, "modelsrc", Path.GetFileName(from));
+            context.Log($"Reorganized {MoveTreeInto(from, target, context)} model file(s) outside models/ -> {target}");
+        }
+    }
+
+    private static bool HoldsLooseModels(string folder)
+    {
+        var name = Path.GetFileName(folder);
+        if (name.Equals("models", StringComparison.OrdinalIgnoreCase) || name.Equals("materials", StringComparison.OrdinalIgnoreCase)) return false;
+        return Directory.EnumerateFiles(folder, "*.gl*", SearchOption.AllDirectories).Any(path => Path.GetExtension(path).ToLowerInvariant() is ".glb" or ".gltf");
     }
 
     /// <summary>Finds Source 2 addon packages: a folder under <c>models</c> holding both <c>models</c> and <c>materials</c>.</summary>
