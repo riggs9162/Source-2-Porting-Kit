@@ -78,7 +78,7 @@ public static class MapEntities
         foreach (var entity in result.Where(entity => faded.Contains(entity.Get("targetname")))) entity.Set("rendermode", "1");
         result.AddRange(Cubemaps(entities));
         result.AddRange(Fog(entities, inputs.FogColor));
-        return inputs.SceneOnly ? Scene(result, inputs) : result;
+        return [.. inputs.SceneOnly ? Scene(result, inputs) : result, .. Tonemap()];
     }
 
     private static readonly HashSet<string> SceneClasses = new(StringComparer.OrdinalIgnoreCase)
@@ -383,6 +383,19 @@ public static class MapEntities
                 .Set("fogend", fog.Number("cubemapfogenddistance", 4000)).Set("fogmaxdensity", "1")
                 .Set("farz", "-1").Set("foglerptime", "1").Set("spawnflags", fog == master ? "1" : "0");
         }
+    }
+
+    /// <summary>A tonemap controller held at exposure 1, which a logic_auto sets when the map spawns.</summary>
+    /// <remarks>The light calibration matches Source 2 Viewer's render at exposure 1. Source 1's HDR auto exposure would
+    /// otherwise brighten the dark scene by up to twice, lifting its walls and blowing out its lit ground. Bloom is kept
+    /// low, since the white sky would otherwise bloom over the gate.</remarks>
+    private static IEnumerable<VmfEntity> Tonemap()
+    {
+        yield return new VmfEntity("env_tonemap_controller").Set("targetname", "map_tonemap").Set("origin", "0 0 0");
+        var auto = new VmfEntity("logic_auto").Set("spawnflags", "0").Set("origin", "0 0 16");
+        foreach (var (input, value) in new[] { ("SetAutoExposureMin", "1"), ("SetAutoExposureMax", "1"), ("SetBloomScale", "0.2") })
+            auto.Outputs.Add(new("OnMapSpawn", $"map_tonemap,{input},{value},0,-1"));
+        yield return auto;
     }
 
     /// <summary>Rewrites one connection for Source 1, or drops it when its target or input has no equivalent.</summary>
