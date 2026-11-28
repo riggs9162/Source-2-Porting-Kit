@@ -594,19 +594,24 @@ public static partial class PhyAudit
     }
 
     /// <summary>Compiles an isolated known ragdoll to measure the installed compiler's friction scale.</summary>
-    public static JsonObject CalibrateCompiler(string studiomdl, string game, string scratchDirectory, PortContext context)
+    /// <param name="sharedDirectory">Optional. Holds calibrations shared by every project. A shared one measured for the same compiler build is
+    /// copied into <paramref name="scratchDirectory"/> instead of compiling the probe again, and a fresh measurement is stored there too.</param>
+    public static JsonObject CalibrateCompiler(string studiomdl, string game, string scratchDirectory, PortContext context, string? sharedDirectory = null)
     {
         scratchDirectory = Path.GetFullPath(scratchDirectory);
         Directory.CreateDirectory(scratchDirectory);
         var cachePath = Path.Combine(scratchDirectory, "compiler_calibration.json");
         var compiler = new FileInfo(Path.GetFullPath(studiomdl));
         var modified = (compiler.LastWriteTimeUtc - DateTime.UnixEpoch).Ticks * 100;
-        if (File.Exists(cachePath))
+        bool Current(JsonObject cached) => cached.Get("compiler").Str() == compiler.FullName && cached.Get("compiler_size").Lng() == compiler.Length &&
+            cached.Get("compiler_modified_ns").Lng() == modified && cached.Get("probe_version").Int() == 2;
+        if (File.Exists(cachePath) && Json.Load(cachePath) is var local && Current(local)) return local;
+        var sharedPath = string.IsNullOrEmpty(sharedDirectory) ? null : Path.Combine(Path.GetFullPath(sharedDirectory), SharedCalibrationName(compiler.FullName));
+        if (sharedPath is not null && File.Exists(sharedPath) && Json.Load(sharedPath) is var shared && Current(shared))
         {
-            var cached = Json.Load(cachePath);
-            if (cached.Get("compiler").Str() == compiler.FullName && cached.Get("compiler_size").Lng() == compiler.Length &&
-                cached.Get("compiler_modified_ns").Lng() == modified && cached.Get("probe_version").Int() == 2)
-                return cached;
+            Fmt.WriteText(cachePath, JsonSerializer.Serialize(shared, Json.Options) + "\n");
+            context.Log("Compiler calibration reused from an earlier project");
+            return shared;
         }
         var skin = new GltfSkin([
             new("root", 0, null, M4.Identity, V3.Zero, Q4.Identity, V3.One),
@@ -650,7 +655,35 @@ public static partial class PhyAudit
             ["friction_compile_scale"] = scale, ["probe_phy"] = phy, ["solid_count"] = actual.SolidCount, ["compiled_masses_kg"] = compilerMasses,
             ["geometry_audit"] = AuditCompiledPhy(phy, result)
         };
-        Fmt.WriteText(cachePath, JsonSerializer.Serialize(calibration, Json.Options) + "\n");
+        var text = JsonSerializer.Serialize(calibration, Json.Options) + "\n";
+        Fmt.WriteText(cachePath, text);
+        if (sharedPath is not null) StoreShared(sharedPath, text);
         return calibration;
+    }
+
+    /// <summary>The shared calibration file for one compiler path, named after a hash of that path so different installs never collide.</summary>
+    private static string SharedCalibrationName(string compilerPath)
+    {
+        var hash = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(compilerPath.ToUpperInvariant()));
+        return $"compiler_calibration_{Convert.ToHexStringLower(hash)[..16]}.json";
+    }
+
+    /// <summary>Publishes a calibration for other projects by writing a temporary file and moving it into place, so a reader never sees half a file.</summary>
+    /// <remarks>Losing a race with another project writing the same measurement is harmless, and a failure to share never fails the calibration.</remarks>
+    private static void StoreShared(string sharedPath, string text)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(sharedPath)!);
+            var temporary = sharedPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            File.WriteAllText(temporary, text);
+            File.Move(temporary, sharedPath, true);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
     }
 }

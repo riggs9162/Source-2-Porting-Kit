@@ -47,6 +47,9 @@ public sealed record WorkflowOptions
     /// <summary>Where the published player animation sources are cached.</summary>
     public string AnimationCache { get; init; } = "";
 
+    /// <summary>Where compiler calibrations are kept for every project, so a new project reuses one measured for the same StudioMDL build. Empty keeps them per project only.</summary>
+    public string CalibrationCache { get; init; } = "";
+
     /// <summary>Sequence names to loop whatever their source says, one per line; <c>*</c> loops all of them.</summary>
     public string LoopAnimations { get; init; } = "";
 

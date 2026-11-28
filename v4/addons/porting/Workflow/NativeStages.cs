@@ -129,7 +129,7 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
     {
         var project = WorkflowPaths.Project(options);
         var game = Studiomdl.CompilerGame(project, options.Game);
-        await Task.Run(() => PhyAudit.CalibrateCompiler(options.Compiler, game, Path.Combine(project, "calibration"), context), context.Token);
+        await Task.Run(() => PhyAudit.CalibrateCompiler(options.Compiler, game, Path.Combine(project, "calibration"), context, options.CalibrationCache), context.Token);
         return [Path.Combine(project, "calibration", "compiler_calibration.json")];
     }
 

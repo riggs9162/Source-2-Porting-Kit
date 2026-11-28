@@ -119,7 +119,8 @@ public sealed partial class MapPortTool : ITool
             Sources = string.Join('\n', models.Select(model => $"vpk:{PackOf(model)}:{model}_c")), Project = Path.Combine(project, "models"), Namespace = space,
             MaterialSource = materialRoot, VrfExecutable = arguments.Text("vrf"), Compiler = compiler, Game = Game(compiler, arguments),
             IncludeSourceAnimations = true, EmitNormal = true, FoliageSway = true, Resolution = resolution, StaticVariant = true, StaticResolution = resolution,
-            SkyboxVariant = false, ModelNames = string.Join(Environment.NewLine, shortNames.Select(pair => $"{pair.Key}_c={pair.Value}")), AnimationCache = Path.Combine(context.Host.StateDirectory, "addons", "porting", "player_animations")
+            SkyboxVariant = false, ModelNames = string.Join(Environment.NewLine, shortNames.Select(pair => $"{pair.Key}_c={pair.Value}")), AnimationCache = Path.Combine(context.Host.StateDirectory, "addons", "porting", "player_animations"),
+            CalibrationCache = Path.Combine(context.Host.StateDirectory, "addons", "porting", "compiler_calibration")
         };
         var parallel = int.TryParse(arguments.Text("parallel"), out var count) ? Math.Clamp(count, 1, 16) : 3;
         var status = "reused";
