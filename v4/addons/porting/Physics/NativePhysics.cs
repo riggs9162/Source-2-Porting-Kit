@@ -147,10 +147,15 @@ public static partial class NativePhysics
             if (!IsOrthonormal(transform, 2e-5) || !IsClose(Determinant(transform), 1.0, 1e-9, 2e-5))
                 throw new NativePhysicsException($"PHYS bone '{bone}' bind pose contains scaling or reflection");
             var shape = parts[index].Get("m_rnShape");
-            foreach (var kind in new[] { "m_spheres", "m_capsules", "m_meshes" })
-                if (shape.Get(kind).Bool()) throw new NativePhysicsException($"PHYS bone '{bone}' contains unsupported {kind}");
+            if (shape.Get("m_meshes").Bool()) throw new NativePhysicsException($"PHYS bone '{bone}' contains unsupported m_meshes");
             var hulls = shape.Get("m_hulls").Arr();
-            if (hulls.Count == 0) throw new NativePhysicsException($"PHYS bone '{bone}' has no convex hull geometry");
+            if (shape.Get("m_spheres").Bool() || shape.Get("m_capsules").Bool())
+            {
+                hulls = new JsonArray(hulls.Select(hull => hull?.DeepClone()).ToArray());
+                foreach (var (field, kind) in new[] { ("m_spheres", "sphere"), ("m_capsules", "capsule") })
+                    foreach (var primitive in shape.Get(field).Arr()) hulls.Add(PrimitiveHull(kind, primitive, bone));
+            }
+            if (hulls.Count == 0) throw new NativePhysicsException($"PHYS bone '{bone}' has no convex collision geometry");
             resolved.Add(new(index, bone, lookup[bone], transform, hulls));
         }
         if (!used.Contains(Fold(rootBone))) throw new NativePhysicsException($"Physics root '{rootBone}' must have authored collision geometry");
@@ -176,6 +181,32 @@ public static partial class NativePhysics
                 if (first != second && normals[first].Dot(normals[second]) >= 0.998)
                     throw new NativePhysicsException("Too many authored hulls for isolated collision smoothing groups");
         return normals;
+    }
+
+    /// <summary>Tessellates an authored sphere or capsule into a convex hull cloud in its part's local space.</summary>
+    /// <remarks>Source 1 collision models hold only convex hulls, so analytic primitives are approximated within the ragdoll
+    /// exporter's tessellation error budget. The cloud carries no authored volume, and the tessellation report rides along
+    /// as <c>s2kit_primitive</c>.</remarks>
+    private static JsonObject PrimitiveHull(string kind, JsonNode? data, string bone)
+    {
+        TriMesh mesh;
+        JsonObject report;
+        try
+        {
+            (mesh, report) = RagdollPhysics.PrimitiveMesh(kind, data);
+        }
+        catch (RagdollPhysicsException error)
+        {
+            throw new NativePhysicsException($"PHYS bone '{bone}' {kind}: {error.Message}");
+        }
+        var cloud = new JsonArray(mesh.Vertices.Select(vertex => (JsonNode?)new JsonArray(vertex.X, vertex.Y, vertex.Z)).ToArray());
+        return new()
+        {
+            ["m_Hull"] = new JsonObject { ["m_Vertices"] = cloud },
+            ["m_nCollisionAttributeIndex"] = data.Get("m_nCollisionAttributeIndex")?.DeepClone(),
+            ["m_nSurfacePropertyIndex"] = data.Get("m_nSurfacePropertyIndex")?.DeepClone(),
+            ["s2kit_primitive"] = report
+        };
     }
 
     /// <summary>Triangulates one authored cloud, repairs only that hull, and audits its volume.</summary>
@@ -215,7 +246,8 @@ public static partial class NativePhysics
             ["minimum_width_after_in"] = minimumWidth,
             ["thickened"] = repair.Thickened > 0,
             ["collision_attribute_index"] = data.Get("m_nCollisionAttributeIndex")?.DeepClone(),
-            ["surface_property_index"] = data.Get("m_nSurfacePropertyIndex")?.DeepClone()
+            ["surface_property_index"] = data.Get("m_nSurfacePropertyIndex")?.DeepClone(),
+            ["source_primitive"] = data.Get("s2kit_primitive")?.DeepClone()
         });
     }
 
@@ -264,6 +296,9 @@ public static partial class NativePhysics
                 prepared.Add((part.Joint, model, normals[prepared.Count]));
             }
         }
+        var primitives = reports.Count(report => report.Get("source_primitive").Bool());
+        if (primitives > 0)
+            warnings.Add($"{primitives} authored spheres or capsules are tessellated into convex hulls within {Fmt.G(RagdollPhysics.MaxShapeErrorIn)} inches, because Source 1 collision has no analytic primitives.");
         var thickened = reports.Count(report => report.Get("thickened").Bool());
         if (thickened > 0)
             warnings.Add($"{thickened} authored hulls were individually thickened to at least {Fmt.G(StaticCollision.ThickenTargetIn)} inches for VPhysics; dimensions are recorded per hull.");
