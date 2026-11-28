@@ -285,14 +285,15 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
             var cut = target.LastIndexOf('/');
             var materialPath = cut >= 0 ? $"{folder}/{target[..cut]}" : folder;
             var sway = options.FoliageSway && !skyboxVariant ? entry.Sway : null;
+            var unlit = entry.Unlit || entry.Additive && entry.Has("selfillum");
             var material = new MaterialOptions
             {
-                ClampSize = clamp, EmitNormal = !staticVariant && sway is null && !entry.Unlit && options.EmitNormal && entry.Has("normal"), BakeNormalDetail = staticVariant || sway is not null,
+                ClampSize = clamp, EmitNormal = !staticVariant && sway is null && !unlit && options.EmitNormal && entry.Has("normal"), BakeNormalDetail = staticVariant || sway is not null,
                 Translucent = entry.Translucent, Alphatest = entry.Alphatest, Tintable = entry.Tintable,
                 AlphatestReference = entry.AlphatestReference ?? 0.5, TwoSided = entry.TwoSided, HalfLambert = entry.WrapLighting, Sway = sway,
                 TexCoordScale = entry.TexCoordScale, TexCoordOffset = entry.TexCoordOffset, TexCoordScroll = entry.TexCoordScroll, Additive = entry.Additive,
                 DetailMode = entry.DetailMode, DetailScale = entry.DetailScale, DetailOffset = entry.DetailOffset, DetailRotation = entry.DetailRotation,
-                DetailBlendFactor = entry.DetailBlendFactor, Unlit = entry.Unlit, Shader = entry.Unlit ? "UnlitGeneric" : "VertexLitGeneric"
+                DetailBlendFactor = entry.DetailBlendFactor, Unlit = unlit, Shader = unlit ? "UnlitGeneric" : "VertexLitGeneric"
             };
             var result = MaterialBuilder.Build(entry.ToSource(), Path.Combine(payload, "materials", materialPath.Replace('/', Path.DirectorySeparatorChar)), target[(cut + 1)..], materialPath, material, context);
             written.AddRange(result.Written);

@@ -206,7 +206,9 @@ public sealed class MaterialOptions
     /// <summary>How strongly the detail texture blends in, from 0 to 1.</summary>
     public double DetailBlendFactor { get; set; } = 1.0;
 
-    /// <summary>F_UNLIT: the surface ignores lighting. The shader is UnlitGeneric and any glow is added into the colour.</summary>
+    /// <summary>F_UNLIT: the surface ignores lighting. The shader is UnlitGeneric and any glow is added into the colour.
+    /// Additive glowing materials are ported this way too, because Source 1's emissive pass ignores the colour's alpha and
+    /// would light the whole card instead of only its translucent shape.</summary>
     public bool Unlit { get; set; }
 
     /// <summary>Adds the surface's colour to what is behind it, $additive 1.</summary>
@@ -653,7 +655,9 @@ public static class MaterialBuilder
 
     /// <summary>Transparency and glow parameters, which sit outside the standard blocks.</summary>
     /// <remarks>An alpha-blended draw and the normal-alpha envmap mask cannot coexist, so transparency turns the latter off. Tree sway
-    /// is vertex-shader only, so it rides on any VertexLitGeneric material; LightmappedGeneric brushes do not have it.</remarks>
+    /// is vertex-shader only, so it rides on any VertexLitGeneric material; LightmappedGeneric brushes do not have it. Source 2
+    /// draws alpha-tested surfaces with alpha to coverage, so their edges stay soft under multisampling; $allowalphatocoverage
+    /// does the same in Source 1 when MSAA is on and falls back to the hard cutout when it is off.</remarks>
     private static OrderedDictionary<string, string> FakeExtraParams(MaterialSource source, MaterialOptions options, string name, string materialPath, bool hasSelfillum)
     {
         var extra = new OrderedDictionary<string, string>();
@@ -663,6 +667,7 @@ public static class MaterialBuilder
         {
             extra["$alphatest"] = "1";
             extra["$alphatestreference"] = Fmt.G(Math.Round(Math.Clamp(options.AlphatestReference, 0.0, 1.0), 4));
+            extra["$allowalphatocoverage"] = "1";
         }
         if (options.Transparent || options.TwoSided) extra["$nocull"] = options.TwoSided ? "1" : "0";
         if (options.Transparent) extra["$normalmapalphaenvmapmask"] = "0";

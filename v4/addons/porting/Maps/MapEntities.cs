@@ -39,10 +39,10 @@ public static class MapEntities
 {
     /// <summary>Calibration against Half-Life: Alyx's own renders of its menu scene, matched region by region in Mallet's
     /// lighting preview: Source 2 Viewer's render with exposure 1 for the lights, and the game's menu for the fog. Point
-    /// and spot lights land at twice their converted value, ortho lights at about two thirds, the sky's bounce colour at about half,
+    /// and spot lights land at twice their converted value, ortho lights at just under half, since their walls read too bright at two thirds, the sky's bounce colour at about half,
     /// and the fog, which Source 2 shades with the sky and then exposes, at 85 percent of the sky's horizon colour.</summary>
     private const double PointBrightness = 2;
-    private const double OrthoBrightness = 0.65;
+    private const double OrthoBrightness = 0.45;
     private const double AmbientBrightness = 0.52;
     public const double FogBrightness = 0.85;
 
