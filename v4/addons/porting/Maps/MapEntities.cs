@@ -38,13 +38,14 @@ public sealed class MapConversionInputs
 public static class MapEntities
 {
     /// <summary>Calibration against Half-Life: Alyx's own renders of its menu scene, matched region by region in Mallet's
-    /// lighting preview: Source 2 Viewer's render with exposure 1 for the lights, and the game's menu for the fog. Point
-    /// and spot lights land at twice their converted value, ortho lights at just under half, since their walls read too bright at two thirds, the sky's bounce colour at about half,
-    /// and the fog, which Source 2 shades with the sky and then exposes, at 85 percent of the sky's horizon colour.</summary>
+    /// lighting preview and in game: Source 2 Viewer's render with exposure 1 for the lights, and the game's menu for the fog.
+    /// Point and spot lights land at twice their converted value and ortho lights at just under half, since the walls they
+    /// light read too bright at two thirds. The sky's bounce colour lands at about a third, and the fog, which Source 2 shades
+    /// with the sky and then exposes, at 60 percent of the sky's horizon colour, so the menu's dark walls stay dark.</summary>
     private const double PointBrightness = 2;
     private const double OrthoBrightness = 0.45;
-    private const double AmbientBrightness = 0.52;
-    public const double FogBrightness = 0.85;
+    private const double AmbientBrightness = 0.35;
+    public const double FogBrightness = 0.6;
 
     private static readonly HashSet<string> Dropped = new(StringComparer.OrdinalIgnoreCase)
     {
