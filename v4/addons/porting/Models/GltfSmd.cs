@@ -211,7 +211,6 @@ public static class GltfSmd
         var result = new ConversionResult(name) { Surfaceprop = options.StaticSurfaceprop, Skins = modelSet.Skins.Count };
         var outDir = ResolveOutputDir(modelSet, inputRoot, outputRoot, options.PreserveFolders);
         result.OutputDir = outDir;
-        result.HasPhysics = modelSet.PhysicsPath is not null;
         void Log(string message) => context?.Log($"{name}: {message}");
         void Verbose(string message)
         {
@@ -345,6 +344,7 @@ public static class GltfSmd
         }
         context?.Check();
 
+        result.HasPhysics = physicsMesh is not null;
         var surfaceprop = ChooseSurfaceprop(modelSet, options, result, Log, Verbose);
         result.Surfaceprop = surfaceprop;
 
