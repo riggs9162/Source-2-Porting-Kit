@@ -171,7 +171,8 @@ are optional:
 ```
 
 `scene_only` keeps only the scene and its lighting (props, lights, cubemaps, fog, ropes and
-particles). Rebuilding the porting add-on makes the Model port redo every model, so set `port_models`
+particles). `solid` (on by default) makes every prop that compiled with collision solid, and
+`collision_size_limit` works as in the Model port. Rebuilding the porting add-on makes the Model port redo every model, so set `port_models`
 to false to rewrite only the VMF, particles and addon from the models the project already
 holds. Read `project/map-report.md` for what was dropped or approximated, and the model project's
 `port-report.md` for any model that did not finish; the VMF leaves those out.

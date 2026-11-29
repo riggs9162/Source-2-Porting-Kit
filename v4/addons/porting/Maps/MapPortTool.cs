@@ -30,6 +30,8 @@ public sealed partial class MapPortTool : ITool
             new("sky_folder", "Sky add-on", ParameterKind.Directory, Description: "Optional. An addon holding materials/skybox, such as hlvr_skies. The chosen sky's faces are copied from it."),
             new("particles", "Particles", ParameterKind.Lines, Description: "Optional. One per line: a Source 2 effect, an equals sign and the Source 1 particle system to use, for example particles/environment/ambient_paper_debris.vpcf=hlvr_ambient_paper_debris."),
             new("merge", "Extra content", ParameterKind.Lines, Description: "Optional. Folders laid out as addons, one per line, merged into the finished addon, such as a Soundscape port's output or ported particles."),
+            new("solid", "Solid props", ParameterKind.Boolean, "true", Description: "Gives world meshes and props their collision, so players and physics objects stand on them. Off leaves the whole map non-solid, which is enough for a backdrop nobody walks through."),
+            new("collision_size_limit", "Largest prop with collision", ParameterKind.Integer, "1024", Minimum: 0, Maximum: 65536, Description: "World meshes and props longer than this many units on any side get no collision, because vphysics can crash the game on huge collision meshes. 0 gives every one collision."),
             new("compiler", "studiomdl", ParameterKind.File, Description: "Leave empty to use the tools.studiomdl setting."),
             new("game", "Compiler game folder", ParameterKind.Directory, Description: "The folder holding gameinfo.txt. Leave empty to look beside studiomdl."),
             new("vrf", "Source2Viewer-CLI", ParameterKind.File, Description: "Leave empty to use the tools.vrf setting, then PATH."),
@@ -119,7 +121,7 @@ public sealed partial class MapPortTool : ITool
             Sources = string.Join('\n', models.Select(model => $"vpk:{PackOf(model)}:{model}_c")), Project = Path.Combine(project, "models"), Namespace = space,
             MaterialSource = materialRoot, VrfExecutable = arguments.Text("vrf"), Compiler = compiler, Game = Game(compiler, arguments),
             IncludeSourceAnimations = true, EmitNormal = true, FoliageSway = true, Resolution = resolution, StaticVariant = true, StaticResolution = resolution,
-            SkyboxVariant = false, ModelNames = string.Join(Environment.NewLine, shortNames.Select(pair => $"{pair.Key}_c={pair.Value}")), AnimationCache = Path.Combine(context.Host.StateDirectory, "addons", "porting", "player_animations"),
+            SkyboxVariant = false, CollisionSizeLimit = ModelPortTool.CollisionSizeLimit(arguments.Text("collision_size_limit")), ModelNames = string.Join(Environment.NewLine, shortNames.Select(pair => $"{pair.Key}_c={pair.Value}")), AnimationCache = Path.Combine(context.Host.StateDirectory, "addons", "porting", "player_animations"),
             CalibrationCache = Path.Combine(context.Host.StateDirectory, "addons", "porting", "compiler_calibration")
         };
         var parallel = int.TryParse(arguments.Text("parallel"), out var count) ? Math.Clamp(count, 1, 16) : 3;
@@ -143,7 +145,11 @@ public sealed partial class MapPortTool : ITool
             var statics = Path.Combine(compiled, model + "_static.mdl");
             if (!File.Exists(regular) && !File.Exists(statics)) return null;
             var local = VvdBounds.Read(Path.ChangeExtension(File.Exists(statics) ? statics : regular, ".vvd"));
-            return new PortedModel(File.Exists(regular) ? model + ".mdl" : model + "_static.mdl", File.Exists(statics) ? model + "_static.mdl" : model + ".mdl", local);
+            var regularPhysics = File.Exists(Path.ChangeExtension(regular, ".phy"));
+            var staticPhysics = File.Exists(Path.ChangeExtension(statics, ".phy"));
+            return File.Exists(regular)
+                ? new PortedModel(model + ".mdl", File.Exists(statics) ? model + "_static.mdl" : model + ".mdl", local, regularPhysics, File.Exists(statics) ? staticPhysics : regularPhysics)
+                : new PortedModel(model + "_static.mdl", model + "_static.mdl", local, staticPhysics, staticPhysics);
         }
         var cache = new Dictionary<string, PortedModel?>(StringComparer.OrdinalIgnoreCase);
         PortedModel? Cached(string resource) => cache.TryGetValue(resource, out var found) ? found : cache[resource] = Resolve(resource);
@@ -159,7 +165,7 @@ public sealed partial class MapPortTool : ITool
         var inputs = new MapConversionInputs
         {
             Model = Cached, Particle = effect => particles.GetValueOrDefault(effect), BrushBounds = brushBounds,
-            FogColor = HorizonColor(arguments.Text("sky_folder"), skyname), SceneOnly = arguments.Boolean("scene_only")
+            FogColor = HorizonColor(arguments.Text("sky_folder"), skyname), SceneOnly = arguments.Boolean("scene_only"), SolidProps = arguments.Boolean("solid")
         };
         var vmfEntities = new List<VmfEntity>();
         var extent = new Bounds();
@@ -189,7 +195,7 @@ public sealed partial class MapPortTool : ITool
                 prop = new VmfEntity("prop_dynamic").Set("model", model.Model).Set("modelscale", uniform).Set("solid", "0").Set("DisableBoneFollowers", "1");
                 notes.Add($"{item.Model} is scaled by {Vmf.Number(uniform)}; Garry's Mod static props cannot scale, so it is a prop_dynamic and is lit at run time");
             }
-            else prop = new VmfEntity("prop_static").Set("model", model.Static).Set("solid", "0").Set("disableshadows", "0").Set("screenspacefade", "0")
+            else prop = new VmfEntity("prop_static").Set("model", model.Static).Set("solid", MapEntities.Solid(inputs.SolidProps && model.StaticSolid)).Set("disableshadows", "0").Set("screenspacefade", "0")
                 .Set("fademindist", "-1").Set("fademaxdist", "0").Set("lightingorigin", light);
             prop.Set("origin", item.Origin).Set("angles", rotation.ToAngles()).Set("skin", "0");
             if (item.Tint.Length >= 3 && item.Tint.Take(3).Any(value => value is > 0 and < 0.999))

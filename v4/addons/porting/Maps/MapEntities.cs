@@ -3,7 +3,9 @@ using System.Globalization;
 namespace PortingKit.Addons.Porting;
 
 /// <summary>A ported model as the map refers to it: its regular model and, when one was built, its static prop.</summary>
-public sealed record PortedModel(string Model, string Static, Bounds Local);
+/// <param name="Solid">Whether the regular model compiled with collision.</param>
+/// <param name="StaticSolid">Whether the static prop compiled with collision.</param>
+public sealed record PortedModel(string Model, string Static, Bounds Local, bool Solid = false, bool StaticSolid = false);
 
 /// <summary>What entity conversion needs from the rest of the port.</summary>
 public sealed class MapConversionInputs
@@ -12,6 +14,9 @@ public sealed class MapConversionInputs
     public required Func<string, string?> Particle { get; init; }
     public required IReadOnlyDictionary<string, Bounds> BrushBounds { get; init; }
     public string RopeMaterial { get; init; } = "cable/cable.vmt";
+
+    /// <summary>Makes props with collision solid to players and physics; off leaves every prop non-solid.</summary>
+    public bool SolidProps { get; init; }
 
     /// <summary>The fog's colour as <c>r g b</c>, measured from the sky's horizon; empty falls back to the fog texture's name.</summary>
     public string FogColor { get; init; } = "";
@@ -271,6 +276,9 @@ public static class MapEntities
         return [system.Set("angles", angles).Set("effect_name", name).Set("start_active", entity.Flag("start_active", true) ? "1" : "0")];
     }
 
+    /// <summary>A prop's <c>solid</c> keyvalue: 6 collides through its <c>.phy</c>, 0 collides with nothing.</summary>
+    public static string Solid(bool solid) => solid ? "6" : "0";
+
     private static List<VmfEntity> Prop(VmfEntity prop, MapEntity entity, V3 angles, MapConversionInputs inputs)
     {
         var resource = Resources.Relative(entity.Get("model").Replace("\\\\", "/"));
@@ -281,7 +289,7 @@ public static class MapEntities
             return [];
         }
         var rotation = Basis.FromAngles(angles).Then(Basis.CompiledModelYaw);
-        prop.Set("angles", rotation.ToAngles()).Set("model", model.Model).Set("solid", "0").Set("DisableBoneFollowers", "1");
+        prop.Set("angles", rotation.ToAngles()).Set("model", model.Model).Set("solid", Solid(inputs.SolidProps && model.Solid)).Set("DisableBoneFollowers", "1");
         var animation = entity.Get("DefaultAnim");
         if (animation.Length > 0) prop.Set("DefaultAnim", animation);
         var skin = entity.Get("skin");
