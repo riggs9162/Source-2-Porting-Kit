@@ -55,7 +55,8 @@ public static partial class VmatCoverage
         Rule("^(F_SECONDARY_UV|g_bUseSecondaryUvForAmbientOcclusion)$", NoEquivalent, "Source 1 models have one UV set"),
         Rule("^(F_XEN_GLOW|F_XEN_ANIMATION_TEXTURE|g_flXen.*|g_vXen.*|TextureXenGlowMask|HandInteractionGlow|AnimationTexture|g_bRespondsToXenExcitation|F_ENABLE_PROXIMITY_INTERACTION|F_DISABLE_FLASHLIGHT_INTERACTION)$", NoEquivalent, "Xen and hand-interaction effects driven by Half-Life: Alyx game code"),
         Rule("^(TextureBloodDecal|TextureColorBlood|TextureDecalIDMask|TextureHeightDecal|TextureNormalBlood|TextureSelfIllumMaskBlood|g_flBlood.*|g_vBlood.*|g_bBloodUseUV2|g_flDecal.*|g_nDecalSlots?)$", NoEquivalent, "Alyx's runtime blood and damage decals"),
-        Rule("^(TextureColorB|TextureNormalB|TextureRoughnessB|TextureAmbientOcclusionB|TextureBlendMask|F_BLEND)$", Approximated, "a second blended layer; brushes port it as WorldVertexTransition, models keep the first layer"),
+        Rule("^(g_flMetalness|g_flRoughness)[AB]$", Translated, "each layer's Phong and envmap response, derived from its own roughness and metalness"),
+        Rule("^(TextureColorB|TextureNormalB|TextureRoughnessB|TextureAmbientOcclusionB|TextureBlendMask|TextureMask|g_vTexCoordScale2|F_BLEND)$", Approximated, "a second blended layer; brushes port it as WorldVertexTransition, a painted world mesh moves its layer B faces onto a _layer_b material, and other models keep the first layer"),
         Rule("^(F_GLASS|GlassTintColor|g_flGlassFresnelMaxOpacity)$", Approximated, "glass opacity at its Fresnel maximum and tint"),
         Rule("^(F_REFLEX_SIGHT_ACTIVE|F_RETRO_REFLECTIVE|TextureRetroReflectiveMask|F_ANISOTROPIC_GLOSS|F_SPECULAR_CUBE_MAP_ANISOTROPIC_WARP|F_SPECULAR_TEXTURE|TextureSpecular|F_RGB_WAVEFORM)$", NoEquivalent, "specialised Source 2 shading with no Source 1 counterpart")
     ];
