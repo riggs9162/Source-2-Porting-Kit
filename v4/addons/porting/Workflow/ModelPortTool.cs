@@ -19,7 +19,8 @@ public sealed class ModelPortTool : ITool
             new("resolution", "Maximum texture size", ParameterKind.Choice, "half", Choices: Resolutions),
             new("emit_normal", "Ship normal maps", ParameterKind.Boolean, "true"),
             new("foliage_sway", "Sway foliage in the wind", ParameterKind.Boolean, "true", Description: "Ports Source 2 foliage wind animation as $treesway. Tree sway cannot move a bumpmapped surface, so swaying materials bake their normal detail into the colour instead of shipping a normal map."),
-            new("static_variant", "Also build a static prop", ParameterKind.Boolean, "true", Description: "Adds a separate <name>_static model for models with no physics or one rigid body. It compiles as $staticprop, bakes normal detail into its textures, and uses its own material folder so it keeps VRAD's baked lighting."),
+            new("collision_size_limit", "Largest prop with collision", ParameterKind.Integer, "1024", Minimum: 0, Maximum: 65536, Description: "Props and static props longer than this many units on any side get no collision, because vphysics can crash the game on huge collision meshes. 0 gives every prop collision. Skybox props never get any."),
+            new("static_variant", "Also build a static prop", ParameterKind.Boolean, "true", Description: "Adds a separate <name>_static model for models with no physics or one rigid body. It compiles as $staticprop with the source's collision, or one built from the render mesh when the source has none, bakes normal detail into its textures, and uses its own material folder so it keeps VRAD's baked lighting."),
             new("static_resolution", "Static prop maximum texture size", ParameterKind.Choice, "quarter", Choices: Resolutions),
             new("skybox_variant", "Also build a skybox prop", ParameterKind.Boolean, "true", Description: "Adds a separate <name>_skybox model for the same models as the static prop: a static prop shrunk by the skybox scale so it can stand in a 3D skybox, with no collision and its own material folder."),
             new("skybox_scale", "Skybox scale", ParameterKind.Integer, "16", Minimum: 2, Maximum: 128, Description: "The scale set on the map's sky_camera. The skybox prop is this many times smaller than the regular one; 16 is the Source default."),
@@ -50,6 +51,16 @@ public sealed class ModelPortTool : ITool
         return int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var scale) && scale is >= 2 and <= 128
             ? scale
             : throw new InvalidDataException("Set the skybox scale to a whole number from 2 to 128, the scale on the map's sky_camera.");
+    }
+
+    /// <summary>Reads a collision size limit setting, or the default when a caller leaves it out.</summary>
+    public static int CollisionSizeLimit(string value)
+    {
+        var text = value.Trim();
+        if (text.Length == 0) return WorkflowOptions.DefaultCollisionSizeLimit;
+        return int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var limit) && limit is >= 0 and <= 65536
+            ? limit
+            : throw new InvalidDataException("Set the largest prop with collision to a whole number of units from 0 to 65536; 0 gives every prop collision.");
     }
 
     private static string Compiler(ToolContext context, ToolArguments arguments)
@@ -99,7 +110,7 @@ public sealed class ModelPortTool : ITool
             Install = arguments.Boolean("install") || arguments.Text("addon_folder").Length > 0, GmodAddons = arguments.Text("gmod_addons"), AddonFolder = arguments.Text("addon_folder"),
             ReplaceExisting = arguments.Boolean("replace_existing"),
             LoopAnimations = arguments.Text("loop_animations"), ExtraSkins = arguments.Text("extra_skins"),
-            TextureSizes = arguments.Text("texture_sizes")
+            TextureSizes = arguments.Text("texture_sizes"), CollisionSizeLimit = CollisionSizeLimit(arguments.Text("collision_size_limit"))
         };
         var port = new PortContext(context.Host.Processes, (message, level) => context.Log(message, level), cancellationToken);
         var state = await PortWorkflow.RunAsync(options, new NativeStages(context.Host.Settings), arguments.Boolean("plan_only"), port,

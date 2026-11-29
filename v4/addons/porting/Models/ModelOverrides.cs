@@ -28,6 +28,10 @@ public sealed partial record ModelOverrides
     /// <summary>This model's skybox form texture cap in place of the project's; zero keeps native size, a negative cap divides it.</summary>
     public int? SkyboxResolution { get; init; }
 
+    /// <summary>The largest model, in units along its longest side, that is given collision; zero gives every model collision.</summary>
+    /// <remarks>vphysics can crash the engine on huge collision meshes, so models past this stay non-solid.</remarks>
+    public int CollisionSizeLimit { get; init; } = WorkflowOptions.DefaultCollisionSizeLimit;
+
     /// <summary>Whether a sequence of this name should loop.</summary>
     public bool Loops(string sequence) => LoopSequences.Contains("*") || LoopSequences.Contains(sequence);
 
@@ -128,7 +132,8 @@ public sealed partial record ModelOverrides
             ExtraSkins = ParseExtraSkins(options.ExtraSkins).Where(pair => Names(pair.Key, asset)).SelectMany(pair => pair.Value).ToList(),
             Resolution = sizes.Count > 0 ? sizes[0].Regular : null,
             StaticResolution = sizes.Count > 0 ? sizes[0].Static : null,
-            SkyboxResolution = sizes.Count > 0 ? sizes[0].Skybox : null
+            SkyboxResolution = sizes.Count > 0 ? sizes[0].Skybox : null,
+            CollisionSizeLimit = options.CollisionSizeLimit
         };
     }
 }

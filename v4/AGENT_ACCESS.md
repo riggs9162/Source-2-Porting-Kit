@@ -142,7 +142,10 @@ a changed setting reruns only the stages that use it. `plan_only` writes the sta
 plan without converting. `static_variant` adds a separate `<name>_static` model with
 its own `static_resolution`. `skybox_variant` adds a `<name>_skybox` model for the same
 models, a collision-free static prop shrunk by `skybox_scale` (the map's `sky_camera`
-scale, 16 by default) with its own `skybox_resolution`. `loop_animations` takes sequence names to loop, one per
+scale, 16 by default) with its own `skybox_resolution`. Props and static props keep the
+source's collision, or get one built from the render mesh when the source has none, up to
+`collision_size_limit` units on their longest side (1024 by default, 0 for no limit); longer
+ones stay non-solid. `loop_animations` takes sequence names to loop, one per
 line or `*`, and `extra_skins` takes `model: skin, skin` lines that add skins copied
 from a prop's default materials. `texture_sizes` takes `model: size` or
 `model: size, static size` or `model: size, static size, skybox size` lines that

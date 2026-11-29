@@ -64,6 +64,12 @@ public sealed record WorkflowOptions
     /// A map's world meshes have names too long for the 127-character model paths a static prop may have.</summary>
     public string ModelNames { get; init; } = "";
 
+    /// <summary>The Model port's default for <see cref="CollisionSizeLimit"/>.</summary>
+    public const int DefaultCollisionSizeLimit = 1024;
+
+    /// <summary>The largest prop, in units along its longest side, that is given collision; zero gives every prop collision.</summary>
+    public int CollisionSizeLimit { get; init; } = DefaultCollisionSizeLimit;
+
     public bool Install { get; init; }
     public string GmodAddons { get; init; } = "";
 

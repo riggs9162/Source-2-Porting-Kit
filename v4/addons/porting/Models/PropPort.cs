@@ -198,14 +198,16 @@ public static partial class PropPort
     /// <summary>Writes a <c>$staticprop</c> with source collision, authored mass and authored LOD meshes.</summary>
     /// <param name="collision">Off writes no <c>$collisionmodel</c>, as a skybox prop wants: nothing can reach it, and
     /// a hull shrunk with the model would fall under vphysics' minimum sizes.</param>
+    /// <param name="collisionLimit">The largest model, in units, given collision; zero has no limit.</param>
     private static Ported PortStatic(ModelSet modelSet, string outDir, string modelname, string cdmaterials, List<(double Distance, string Source)> lodSources, bool rigid, bool collision,
-        PortContext? context)
+        int collisionLimit, PortContext? context)
     {
         var mass = AuthoredMass(modelSet.RenderPath);
         var options = new ConversionOptions
         {
             ModelnamePrefix = PythonText.PosixParent(modelname), Cdmaterials = cdmaterials, ExportAnimations = false, Rigid = rigid, PreserveFolders = false, ReplaceExisting = true,
-            AutoMass = mass is null, StaticMass = mass is { } authored && authored != 0 ? authored : 10.0, ExportPhysics = collision
+            AutoMass = mass is null, StaticMass = mass is { } authored && authored != 0 ? authored : 10.0, ExportPhysics = collision,
+            SkipPhysicsForLarge = collisionLimit > 0, LargeModelThreshold = collisionLimit > 0 ? collisionLimit : double.MaxValue
         };
         var converted = GltfSmd.ConvertModelSet(modelSet, options, modelSet.BaseDir, outDir, context);
         if (!converted.Ok) throw new InvalidDataException(converted.Reason.Length > 0 ? converted.Reason : $"Conversion returned {converted.Status}");
@@ -264,7 +266,7 @@ public static partial class PropPort
         var lodSources = File.Exists(manifest) ? NativePort.LoadLodSources(manifest) : [];
         var ported = animated
             ? PortAnimated(glbPath, modelSet, outDir, modelname, cdmaterials, overrides, context)
-            : PortStatic(modelSet, outDir, modelname, cdmaterials, lodSources, skinned, !skybox, context);
+            : PortStatic(modelSet, outDir, modelname, cdmaterials, lodSources, skinned, !skybox, overrides.CollisionSizeLimit, context);
         context?.Check();
         var resources = MaterialResources(document, fidelity, lodSources);
         var used = RenderMaterials(ported.Qc, ported.Files);
