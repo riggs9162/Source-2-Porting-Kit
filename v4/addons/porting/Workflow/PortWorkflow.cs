@@ -80,7 +80,7 @@ public static class PortWorkflow
     {
         return string.Join('|', options.Sources, Location(options.Project), options.Namespace, options.ModelType, Location(options.MaterialSource),
             Location(options.VrfExecutable), Location(options.Compiler), Location(options.Game), options.IncludeSourceAnimations, options.EmitNormal, options.FoliageSway, options.Resolution,
-            options.StaticVariant, options.StaticResolution, options.SkyboxVariant, options.SkyboxResolution, options.SkyboxScale, options.CreatePlayermodels, options.Install, Location(options.GmodAddons), Location(options.AddonFolder), options.LoopAnimations, options.ExtraSkins, options.TextureSizes, options.CollisionSizeLimit);
+            options.StaticVariant, options.StaticResolution, options.SkyboxVariant, options.SkyboxResolution, options.SkyboxScale, options.CreatePlayermodels, options.Install, Location(options.GmodAddons), Location(options.AddonFolder), options.LoopAnimations, options.ExtraSkins, options.TextureSizes, options.CollisionSizeLimit, options.StaticOnly);
     }
 
     /// <summary>Stamps selected archives and companions by size and time, without walking an entire game.</summary>
@@ -122,6 +122,11 @@ public static class PortWorkflow
         }
         return Digest.Text(text.ToString());
     }
+
+    /// <summary>Whether a model is listed as shipping only its static prop and nothing else needs its regular model.</summary>
+    internal static bool StaticOnly(WorkflowOptions options, PortAsset asset) =>
+        options.StaticVariant && (!options.CreatePlayermodels || options.ModelType == "prop") &&
+        SourceLines(options.StaticOnly).Any(line => line.Equals(asset.Resource, StringComparison.OrdinalIgnoreCase));
 
     internal static string StageSignature(string kind) => Digest.Text(kind + ":" + typeof(PortWorkflow).Module.ModuleVersionId.ToString("N"));
 
@@ -414,6 +419,15 @@ public static class PortWorkflow
             record.Rerun = false;
             record.Outputs = [];
             record.Messages = [["Info", $"{(skybox ? "Skybox" : "Static")} props are built only from models with no physics or one rigid body"]];
+            return;
+        }
+        if (kind is "materials" or "compile" && StaticOnly(options, asset!) && state.Tasks[$"native:{asset!.Key}"].Status == "success" && stages.StaticEligible(options, asset))
+        {
+            record.Status = "skipped";
+            record.Error = "";
+            record.Rerun = false;
+            record.Outputs = [];
+            record.Messages = [["Info", "Only the static prop is used, so the regular model is not built"]];
             return;
         }
         if (kind is "player" or "compile_pm" && state.Tasks[$"native:{asset!.Key}"].Status == "success" && !stages.PlayerEligible(options, asset))

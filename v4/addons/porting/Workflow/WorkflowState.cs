@@ -64,6 +64,12 @@ public sealed record WorkflowOptions
     /// A map's world meshes have names too long for the 127-character model paths a static prop may have.</summary>
     public string ModelNames { get; init; } = "";
 
+    /// <summary>Pack resources that only ever ship as their <c>_static</c> model, one per line, written like the
+    /// resources in <see cref="ModelNames"/>. A map's world meshes are all placed as static props, so building and
+    /// compiling their regular model too doubled the work for files nothing used. A listed model that cannot have a
+    /// static variant still gets its regular one.</summary>
+    public string StaticOnly { get; init; } = "";
+
     /// <summary>The Model port's default for <see cref="CollisionSizeLimit"/>.</summary>
     public const int DefaultCollisionSizeLimit = 1024;
 

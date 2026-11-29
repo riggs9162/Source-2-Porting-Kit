@@ -67,7 +67,11 @@ public static class AddonPackager
     {
         var project = WorkflowPaths.Project(options);
         var addon = Path.Combine(project, "addon");
-        var successful = assets.Where(asset => new[] { "native", "materials", "compile" }.All(kind => state.Tasks.GetValueOrDefault($"{kind}:{asset.Key}")?.Status == "success")).ToList();
+        bool Done(string kind, PortAsset asset) => state.Tasks.GetValueOrDefault($"{kind}:{asset.Key}")?.Status == "success";
+        bool Skipped(string kind, PortAsset asset) => state.Tasks.GetValueOrDefault($"{kind}:{asset.Key}")?.Status == "skipped";
+        bool Regular(PortAsset asset) => Done("materials", asset) && Done("compile", asset);
+        bool StaticOnly(PortAsset asset) => Skipped("materials", asset) && Skipped("compile", asset) && Done("static_materials", asset) && Done("static_compile", asset);
+        var successful = assets.Where(asset => Done("native", asset) && (Regular(asset) || StaticOnly(asset))).ToList();
         if (successful.Count == 0) throw new InvalidDataException("No validated model with complete materials is available to package.");
         var staging = Unique(project, "addon-staging-");
         try
@@ -81,11 +85,9 @@ public static class AddonPackager
                 context.Check();
                 var payload = WorkflowPaths.Payload(options, asset);
                 var owned = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                var stages = new List<string> { "materials", "compile" };
-                if (state.Tasks.GetValueOrDefault($"static_materials:{asset.Key}")?.Status == "success" && state.Tasks.GetValueOrDefault($"static_compile:{asset.Key}")?.Status == "success")
-                    stages.AddRange(["static_materials", "static_compile"]);
-                if (state.Tasks.GetValueOrDefault($"skybox_materials:{asset.Key}")?.Status == "success" && state.Tasks.GetValueOrDefault($"skybox_compile:{asset.Key}")?.Status == "success")
-                    stages.AddRange(["skybox_materials", "skybox_compile"]);
+                var stages = Regular(asset) ? new List<string> { "materials", "compile" } : [];
+                if (Done("static_materials", asset) && Done("static_compile", asset)) stages.AddRange(["static_materials", "static_compile"]);
+                if (Done("skybox_materials", asset) && Done("skybox_compile", asset)) stages.AddRange(["skybox_materials", "skybox_compile"]);
                 var player = state.Tasks.GetValueOrDefault($"compile_pm:{asset.Key}")?.Status == "success";
                 if (player)
                 {

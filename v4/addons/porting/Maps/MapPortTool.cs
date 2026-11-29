@@ -100,6 +100,7 @@ public sealed partial class MapPortTool : ITool
         var propModels = entities.Where(entity => entity.ClassName.StartsWith("prop_", StringComparison.OrdinalIgnoreCase))
             .Select(entity => Resources.Relative(entity.Get("model").Replace("\\\\", "/"))).Where(model => model.EndsWith(".vmdl", StringComparison.OrdinalIgnoreCase));
         var models = scene.Select(item => item.Model).Concat(propModels).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToList();
+        var placedOnly = StaticOnlyModels(scene, propModels);
         string PackOf(string model) => mapFiles.Contains(model + "_c") ? map.Pack : map.GamePack;
         var shortNames = ShortNames(map, models);
         string OutputName(string model) => shortNames.TryGetValue(model, out var name) ? name : model + "_c";
@@ -121,7 +122,8 @@ public sealed partial class MapPortTool : ITool
             Sources = string.Join('\n', models.Select(model => $"vpk:{PackOf(model)}:{model}_c")), Project = Path.Combine(project, "models"), Namespace = space,
             MaterialSource = materialRoot, VrfExecutable = arguments.Text("vrf"), Compiler = compiler, Game = Game(compiler, arguments),
             IncludeSourceAnimations = true, EmitNormal = true, FoliageSway = true, Resolution = resolution, StaticVariant = true, StaticResolution = resolution,
-            SkyboxVariant = false, CollisionSizeLimit = ModelPortTool.CollisionSizeLimit(arguments.Text("collision_size_limit")), ModelNames = string.Join(Environment.NewLine, shortNames.Select(pair => $"{pair.Key}_c={pair.Value}")), AnimationCache = Path.Combine(context.Host.StateDirectory, "addons", "porting", "player_animations"),
+            SkyboxVariant = false, CollisionSizeLimit = ModelPortTool.CollisionSizeLimit(arguments.Text("collision_size_limit")), ModelNames = string.Join(Environment.NewLine, shortNames.Select(pair => $"{pair.Key}_c={pair.Value}")),
+            StaticOnly = StaticOnlyLines(placedOnly), AnimationCache = Path.Combine(context.Host.StateDirectory, "addons", "porting", "player_animations"),
             CalibrationCache = Path.Combine(context.Host.StateDirectory, "addons", "porting", "compiler_calibration")
         };
         var parallel = int.TryParse(arguments.Text("parallel"), out var count) ? Math.Clamp(count, 1, 16) : 3;
@@ -131,6 +133,15 @@ public sealed partial class MapPortTool : ITool
             var state = await PortWorkflow.RunAsync(options, new NativeStages(context.Host.Settings), false, port,
                 (done, total) => context.Report(0.1 + 0.8 * done / total, $"Models: finished {done} of {total} stages"), parallel);
             if (state.Status == "interrupted") cancellationToken.ThrowIfCancellationRequested();
+            var flat = placedOnly.Where(model => IsFlatStaticOnly(options, PortAsset.Create(PackOf(model), model + "_c", OutputName(model)))).ToList();
+            if (flat.Count > 0)
+            {
+                context.Report(0.9, "Building regular models for flat meshes");
+                placedOnly.ExceptWith(flat);
+                options = options with { StaticOnly = StaticOnlyLines(placedOnly) };
+                state = await PortWorkflow.RunAsync(options, new NativeStages(context.Host.Settings), false, port, null, parallel);
+                if (state.Status == "interrupted") cancellationToken.ThrowIfCancellationRequested();
+            }
             if (state.Status == "incomplete") notes.Add($"Some models did not finish; see {Path.Combine(options.Project, "port-report.md")}. The VMF leaves them out.");
             status = state.Status;
         }
@@ -240,6 +251,28 @@ public sealed partial class MapPortTool : ITool
         var artifacts = new List<Artifact> { new(vmf, "VMF"), new(report, "Map report"), new(addon, "Finished addon", "directory") };
         return new($"Wrote {mapName}.vmf with {vmfEntities.Count(entity => entity.ClassName == "prop_static")} static props and {converted.Count} converted entities",
             artifacts, JsonSerializer.SerializeToElement(new { vmf, models = status, notes = notes.Count, installed }));
+    }
+
+    /// <summary>The world meshes that only ever become a <c>prop_static</c>, so the Model port builds just their static variant.</summary>
+    /// <remarks>A scaled scene object becomes a <c>prop_dynamic</c> with the regular model, and so does any model a
+    /// <c>prop_</c> entity names, so those keep their regular model. A mesh that compiles to one flat triangle is only
+    /// found after compiling, and gets its regular model in a second pass.</remarks>
+    private static HashSet<string> StaticOnlyModels(IReadOnlyList<SceneObject> scene, IEnumerable<string> propModels)
+    {
+        var entityModels = propModels.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        static bool Unscaled(SceneObject item) => Math.Abs((item.Rotation.Scale.X + item.Rotation.Scale.Y + item.Rotation.Scale.Z) / 3 - 1) <= 0.01;
+        return scene.GroupBy(item => item.Model, StringComparer.OrdinalIgnoreCase)
+            .Where(group => !entityModels.Contains(group.Key) && group.All(Unscaled)).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static string StaticOnlyLines(IEnumerable<string> models) => string.Join(Environment.NewLine, models.Order(StringComparer.Ordinal).Select(model => model + "_c"));
+
+    /// <summary>Whether a static-only model compiled to one flat triangle, which VBSP rejects as a static prop, so it needs its regular model.</summary>
+    private static bool IsFlatStaticOnly(WorkflowOptions options, PortAsset asset)
+    {
+        var model = Path.Combine(WorkflowPaths.Project(options), "addon", "models", WorkflowPaths.Model(options, asset));
+        var statics = model + "_static.vvd";
+        return !File.Exists(model + ".mdl") && File.Exists(statics) && VvdBounds.Read(statics).Points < 4;
     }
 
     /// <summary>Reads the collision bounds of the map's brush entities, which are compiled into their own small models.</summary>
