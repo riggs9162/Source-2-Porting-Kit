@@ -16,6 +16,8 @@ namespace PortingKit.Addons.Porting;
 /// with two mesh nodes concatenates the second one first. Face order in a static SMD follows from that.</para>
 /// <para>V is always flipped here (1 - v), once, in single precision, which is why a port leaves flip_v off.
 /// A primitive with no material has no texture visual at all, so it gets zero UVs even when it has TEXCOORD_0.</para>
+/// <para>A world mesh Source 2 baked from painted blend props keeps its per-vertex paint in <c>_TEXCOORD_4</c> and its softness in
+/// <c>_TEXCOORD_5</c>. They are kept only when some vertex is actually painted, so an unpainted mesh loads exactly as before.</para>
 /// </remarks>
 public static class GltfMeshLoader
 {
@@ -25,7 +27,13 @@ public static class GltfMeshLoader
     private const int ModeStrip = 5;
     private const string NoFaces = "Mesh has no faces after loading";
 
-    private sealed record Piece(V3[] Vertices, int[] Faces, V2[]? Uvs, string? Material);
+    private sealed record Piece(V3[] Vertices, int[] Faces, V2[]? Uvs, string? Material, float[]? Paint = null, float[]? Softness = null);
+
+    /// <summary>The stream Source 2 Viewer writes a baked world mesh's per-vertex blend paint into; x is the paint weight.</summary>
+    private const string PaintStream = "_TEXCOORD_4";
+
+    /// <summary>The stream beside <see cref="PaintStream"/> whose x is the painted blend softness.</summary>
+    private const string SoftnessStream = "_TEXCOORD_5";
 
     /// <summary>Extracts the JSON chunk of a GLB, or returns null on any malformed read.</summary>
     /// <remarks>Callers treat this as best effort, so a missing or damaged header is an answer rather than a failure.</remarks>
@@ -133,6 +141,16 @@ public static class GltfMeshLoader
         return uvs;
     }
 
+    /// <summary>The first component of a per-vertex stream, or null when the primitive has none.</summary>
+    private static float[]? FirstComponent(GltfDocument document, JsonNode? attributes, string stream)
+    {
+        if (!attributes.Has(stream)) return null;
+        var data = document.Accessor(attributes.Get(stream).Int());
+        var values = new float[data.Count];
+        for (var index = 0; index < values.Length; index++) values[index] = (float)data[index, 0];
+        return values;
+    }
+
     private static Piece? ReadPiece(GltfDocument document, JsonNode? primitive)
     {
         var mode = primitive.Has("mode") ? primitive.Get("mode").Int() : ModeTriangles;
@@ -143,7 +161,8 @@ public static class GltfMeshLoader
         var indices = primitive.Has("indices") ? document.Accessor(primitive.Get("indices").Int()).Integers() : Enumerable.Range(0, vertices.Length).ToArray();
         var faces = mode == ModeStrip ? StripFaces(indices) : indices;
         if (faces.Length % 3 != 0) throw new InvalidDataException($"cannot reshape array of size {faces.Length} into shape (3)");
-        return new(vertices, faces, FlippedUvs(document, primitive, attributes), primitive.Has("material") ? MaterialName(document, primitive) : null);
+        return new(vertices, faces, FlippedUvs(document, primitive, attributes), primitive.Has("material") ? MaterialName(document, primitive) : null,
+            FirstComponent(document, attributes, PaintStream), FirstComponent(document, attributes, SoftnessStream));
     }
 
     /// <summary>One transform for a node's edge: its matrix, then translation, rotation and scale, each applied after.</summary>
@@ -308,6 +327,9 @@ public static class GltfMeshLoader
         var faces = new List<int>();
         var uvs = new List<V2>();
         var materials = new List<int>();
+        var painted = pieces.Any(item => item.Piece.Faces.Length > 0 && item.Piece.Paint is { } paint && paint.Any(value => value > 0f));
+        var paints = new List<float>();
+        var softness = new List<float>();
         foreach (var (piece, world) in pieces)
         {
             if (piece.Faces.Length == 0) continue;
@@ -325,9 +347,16 @@ public static class GltfMeshLoader
             faces.AddRange(placed.Faces.Select(index => index + offset));
             if (piece.Uvs is { } coordinates && coordinates.Length == placed.Vertices.Length) uvs.AddRange(coordinates);
             else uvs.AddRange(new V2[placed.Vertices.Length]);
+            if (!painted) continue;
+            paints.AddRange(piece.Paint is { } paint && paint.Length == placed.Vertices.Length ? paint : new float[placed.Vertices.Length]);
+            softness.AddRange(piece.Softness is { } soft && soft.Length == placed.Vertices.Length ? soft : new float[placed.Vertices.Length]);
         }
         if (vertices.Count == 0) return null;
-        return new(vertices.ToArray(), faces.ToArray()) { Uvs = uvs.ToArray(), MaterialNames = names, FaceMaterials = materials.ToArray() };
+        return new(vertices.ToArray(), faces.ToArray())
+        {
+            Uvs = uvs.ToArray(), MaterialNames = names, FaceMaterials = materials.ToArray(),
+            Paint = painted ? paints.ToArray() : null, PaintSoftness = painted ? softness.ToArray() : null
+        };
     }
 
     /// <summary>Loads and flattens a model, keeping UV ranges and material slots exactly as stored.</summary>

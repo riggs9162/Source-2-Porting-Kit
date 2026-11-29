@@ -29,6 +29,12 @@ public sealed class ModelMesh(V3[] vertices, int[] faces)
     /// <summary>One index into <see cref="MaterialNames"/> per face.</summary>
     public int[]? FaceMaterials { get; set; }
 
+    /// <summary>Per-vertex Source 2 blend paint, zero for the first layer, or null when nothing is painted.</summary>
+    public float[]? Paint { get; set; }
+
+    /// <summary>Per-vertex painted blend softness beside <see cref="Paint"/>, before Source 2's max(0.5 * softness, 0.1).</summary>
+    public float[]? PaintSoftness { get; set; }
+
     /// <summary>Raw POSITION values were kept: vmdl-space inches, with the conversion still on a node.</summary>
     public bool NativeUnits { get; set; }
 
@@ -48,6 +54,8 @@ public sealed class ModelMesh(V3[] vertices, int[] faces)
         Uvs = (V2[]?)Uvs?.Clone(),
         MaterialNames = MaterialNames is null ? null : [.. MaterialNames],
         FaceMaterials = (int[]?)FaceMaterials?.Clone(),
+        Paint = (float[]?)Paint?.Clone(),
+        PaintSoftness = (float[]?)PaintSoftness?.Clone(),
         NativeUnits = NativeUnits,
         MetreUnits = MetreUnits,
         GltfData = GltfData,
@@ -211,16 +219,22 @@ public sealed class ModelMesh(V3[] vertices, int[] faces)
         Faces = Array.ConvertAll(Faces, index => remap[index]);
         var vertices = new V3[next];
         var uvs = Uvs is null ? null : new V2[next];
+        var paint = Paint is null ? null : new float[next];
+        var softness = PaintSoftness is null ? null : new float[next];
         next = 0;
         for (var index = 0; index < keep.Length; index++)
         {
             if (!keep[index]) continue;
             vertices[next] = Vertices[index];
             if (uvs is not null) uvs[next] = Uvs![index];
+            if (paint is not null) paint[next] = Paint![index];
+            if (softness is not null) softness[next] = PaintSoftness![index];
             next++;
         }
         Vertices = vertices;
         Uvs = uvs;
+        Paint = paint;
+        PaintSoftness = softness;
     }
 
     /// <summary>Drops vertices holding NaN or infinity.</summary>
