@@ -171,10 +171,13 @@ public static partial class PbrMaps
     /// <remarks>
     /// <para>The boost is the 99th percentile of <see cref="SpecularEnergy"/>, at least one and at most twenty, so a few hot pixels do not
     /// dim everything else and the mask still uses its full range.</para>
-    /// <para>The cubemap reflection is mix(0.04, albedo, metallic) times smoothness^1.5 and AO, Source 2's split between a dielectric baseline
+    /// <para>The cubemap reflection is mix(0.04, albedo, metallic) times smoothness squared and AO, Source 2's split between a dielectric baseline
     /// and a metal reflecting its own colour. The shader multiplies the cubemap by the Phong mask and one $envmaptint, so the tint is the
     /// reflection summed over the surface divided by the mask summed over it: on average the engine then reflects what Source 2 would,
     /// and gold reflects gold.</para>
+    /// <para>Smoothness is squared because Source 2 blurs its reflection probe by roughness and Source 1 never blurs the cubemap, so a
+    /// rough surface shows a sharp mirror image of the sky. In game a combine train at roughness 0.69 turned milky with smoothness to the
+    /// power 1.5 and read as metal at half that reflection, while a combine wall at 0.55 was right as it was; squaring meets both.</para>
     /// </remarks>
     public static MaterialStats Specular(MaterialStats stats, FloatImage color, FloatImage? ao, FloatImage? roughness, FloatImage? metallic, double strength)
     {
@@ -202,7 +205,8 @@ public static partial class PbrMaps
         {
             var mask = Math.Clamp(energy[i] * occlusion.Data[i] * scale, 0f, 1f);
             maskSum += mask;
-            var gloss = MathF.Pow(Math.Clamp(1f - rough.Data[i], 0f, 1f), 1.5f) * occlusion.Data[i];
+            var smooth = Math.Clamp(1f - rough.Data[i], 0f, 1f);
+            var gloss = smooth * smooth * occlusion.Data[i];
             for (var c = 0; c < 3; c++) reflection[c] += (DielectricReflectance + (linear.Data[i * 3 + c] - DielectricReflectance) * metal.Data[i]) * gloss;
         }
         var tint = new double[3];
