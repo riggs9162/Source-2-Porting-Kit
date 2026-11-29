@@ -56,6 +56,10 @@ public sealed record ConversionOptions
     public bool SkipPhysicsForLarge { get; init; } = true;
     public double LargeModelThreshold { get; init; } = 1024.0;
 
+    /// <summary>Painted blend materials by lower-case compiler name, whose layer B faces move to a material of their own.</summary>
+    /// <remarks>See <see cref="PaintedLayers"/>. Empty leaves every face on its authored material.</remarks>
+    public IReadOnlyDictionary<string, PaintedLayer> PaintedLayers { get; init; } = new Dictionary<string, PaintedLayer>();
+
     public bool PreserveFolders { get; init; } = true;
     public bool ReplaceExisting { get; init; } = true;
     public bool DryRun { get; init; }
@@ -83,6 +87,9 @@ public sealed class ConversionResult(string name)
     public int Skins { get; set; }
     public double Elapsed { get; set; }
     public List<string> Warnings { get; } = [];
+
+    /// <summary>How many faces moved onto each painted layer material.</summary>
+    public Dictionary<string, int> PaintedFaces { get; set; } = [];
     public bool Ok => Status is "converted" or "dry-run";
 }
 
@@ -247,6 +254,8 @@ public static class GltfSmd
         if (!ok) return Failed(result, $"missing dependencies: {string.Join(", ", missing)}", started);
         var (renderMesh, loadError) = GltfMeshLoader.LoadMesh(modelSet.RenderPath);
         if (renderMesh is null) return Failed(result, $"could not load {Path.GetFileName(modelSet.RenderPath)}: {loadError}", started);
+        result.PaintedFaces = PaintedLayers.Split(renderMesh, options.PaintedLayers);
+        foreach (var (layer, faces) in result.PaintedFaces) Log($"{faces} painted face(s) moved to {layer}");
         context?.Check();
         double renderScale;
         var manual = options.ForceManualScale ? " (manual override)" : "";

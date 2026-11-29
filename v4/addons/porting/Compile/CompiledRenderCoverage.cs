@@ -308,6 +308,7 @@ public static class CompiledRenderCoverage
             if (from != to) aliases[to] = from;
         }
         foreach (var (target, source) in appearance.Get("material_aliases").Obj()) aliases[Resources.Token(target)] = Resources.Token(source.Str());
+        foreach (var (target, layer) in appearance.Get("material_layers").Obj()) aliases[Resources.Token(target)] = Resources.Token(layer.Get("source").Str());
         return aliases;
     }
 

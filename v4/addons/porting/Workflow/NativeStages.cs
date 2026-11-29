@@ -184,7 +184,7 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
             (qc, animationQc, files, report, warnings) = PlayermodelPort.Port(source, destination, modelname, cdmaterials, options.AnimationCache.Length > 0 ? options.AnimationCache : null, friction, options.IncludeSourceAnimations, context);
         else if (kind == "prop")
             (qc, files, report, warnings) = PropPort.Port(source, destination, modelname, cdmaterials, context, variant is ModelVariant.Static or ModelVariant.Skybox, overrides,
-                variant == ModelVariant.Skybox ? options.SkyboxScale : 0);
+                variant == ModelVariant.Skybox ? options.SkyboxScale : 0, MaterialSources(options, asset));
         else (qc, files, report, warnings) = RagdollPort.Port(source, destination, modelname, cdmaterials, options.IncludeSourceAnimations, friction, context, overrides);
         if (variant != ModelVariant.Player && asset.CompiledInput && options.MaterialSource.Length == 0)
             warnings.AddRange(QcWriter.AddRenderFlags(qc, VmatParser.ParseAll(VmatParser.FindVmats(MaterialSources(options, asset)))));
@@ -262,6 +262,26 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
             _ => overrides.Resolution ?? options.Resolution
         };
         var signature = compiled ? PortWorkflow.InputSignature(options, [asset]) : "";
+        (MaterialResult Result, MaterialOptions Options) BuildMaterial(VmatEntry entry, string target, (double U, double V) layerScale)
+        {
+            var cut = target.LastIndexOf('/');
+            var materialPath = cut >= 0 ? $"{folder}/{target[..cut]}" : folder;
+            var sway = options.FoliageSway && !skyboxVariant ? entry.Sway : null;
+            var unlit = entry.Unlit || entry.Additive && entry.Has("selfillum");
+            var material = new MaterialOptions
+            {
+                ClampSize = clamp, EmitNormal = !staticVariant && sway is null && !unlit && options.EmitNormal && entry.Has("normal"), BakeNormalDetail = staticVariant || sway is not null,
+                Translucent = entry.Translucent, Alphatest = entry.Alphatest, Tintable = entry.Tintable,
+                AlphatestReference = entry.AlphatestReference ?? 0.5, TwoSided = entry.TwoSided, HalfLambert = entry.WrapLighting, Sway = sway,
+                TexCoordScale = (entry.TexCoordScale.U * layerScale.U, entry.TexCoordScale.V * layerScale.V),
+                TexCoordOffset = (entry.TexCoordOffset.U * layerScale.U, entry.TexCoordOffset.V * layerScale.V), TexCoordScroll = entry.TexCoordScroll, Additive = entry.Additive,
+                DetailMode = entry.DetailMode, DetailScale = entry.DetailScale, DetailOffset = entry.DetailOffset, DetailRotation = entry.DetailRotation,
+                DetailBlendFactor = entry.DetailBlendFactor, Unlit = unlit, Shader = unlit ? "UnlitGeneric" : "VertexLitGeneric"
+            };
+            var result = MaterialBuilder.Build(entry.ToSource(), Path.Combine(payload, "materials", materialPath.Replace('/', Path.DirectorySeparatorChar)), target[(cut + 1)..], materialPath, material, context);
+            written.AddRange(result.Written);
+            return (result, material);
+        }
         foreach (var (relative, path) in selected)
         {
             context.Check();
@@ -282,21 +302,9 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
             }
             if (!entry.Buildable) throw new InvalidDataException($"No resolved base color for {path}");
             var target = Resources.UnderRoot(folder, Resources.Relative(required.Get(relative).Str(relative)));
-            var cut = target.LastIndexOf('/');
-            var materialPath = cut >= 0 ? $"{folder}/{target[..cut]}" : folder;
-            var sway = options.FoliageSway && !skyboxVariant ? entry.Sway : null;
-            var unlit = entry.Unlit || entry.Additive && entry.Has("selfillum");
-            var material = new MaterialOptions
-            {
-                ClampSize = clamp, EmitNormal = !staticVariant && sway is null && !unlit && options.EmitNormal && entry.Has("normal"), BakeNormalDetail = staticVariant || sway is not null,
-                Translucent = entry.Translucent, Alphatest = entry.Alphatest, Tintable = entry.Tintable,
-                AlphatestReference = entry.AlphatestReference ?? 0.5, TwoSided = entry.TwoSided, HalfLambert = entry.WrapLighting, Sway = sway,
-                TexCoordScale = entry.TexCoordScale, TexCoordOffset = entry.TexCoordOffset, TexCoordScroll = entry.TexCoordScroll, Additive = entry.Additive,
-                DetailMode = entry.DetailMode, DetailScale = entry.DetailScale, DetailOffset = entry.DetailOffset, DetailRotation = entry.DetailRotation,
-                DetailBlendFactor = entry.DetailBlendFactor, Unlit = unlit, Shader = unlit ? "UnlitGeneric" : "VertexLitGeneric"
-            };
-            var result = MaterialBuilder.Build(entry.ToSource(), Path.Combine(payload, "materials", materialPath.Replace('/', Path.DirectorySeparatorChar)), target[(cut + 1)..], materialPath, material, context);
-            written.AddRange(result.Written);
+            var (result, material) = BuildMaterial(entry, target, (1.0, 1.0));
+            if (report.Get("material_layers").Obj().Any(pair => Resources.Token(pair.Value.Get("source").Str()) == relative))
+                result.Notes.Add($"The faces Source 2 paints with this blend's second layer use {target}{PaintedLayers.Suffix} instead");
             var unknown = VmatCoverage.UnknownKeys(entry);
             if (unknown.Count > 0) context.Warn($"{relative} ({entry.Shader}) has parameters the kit does not translate yet: {string.Join(", ", unknown)}");
             audits.Add(new JsonObject
@@ -306,12 +314,36 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
                 ["shader"] = entry.Shader, ["target_shader"] = material.Shader, ["coverage"] = VmatCoverage.Report(entry), ["source_provenance"] = provenance
             });
         }
+        foreach (var (layer, item) in report.Get("material_layers").Obj().OrderBy(pair => pair.Key, StringComparer.Ordinal))
+        {
+            context.Check();
+            var source = Resources.Token(item.Get("source").Str());
+            var path = selected.FirstOrDefault(pair => pair.Relative == source).Path ?? throw new InvalidDataException($"Painted layer {layer} has no exported VMAT {source}");
+            var layers = VmatParser.ParseLayers(path, root, root);
+            if (layers.Count != 2 || !layers[1].Buildable) throw new InvalidDataException($"Painted layer {layer} needs a second layer in {source}");
+            var entry = layers[1];
+            var target = Resources.UnderRoot(folder, Resources.Relative(layer));
+            var (result, material) = BuildMaterial(entry, target, VmatParser.TwoWayLayerScale(path));
+            var faces = item.Get("faces").Int();
+            audits.Add(new JsonObject
+            {
+                ["source"] = source, ["layer"] = "B", ["target"] = target, ["status"] = "approximated",
+                ["notes"] = new JsonArray(entry.Warnings.Append(PaintedLayerNote(faces)).Concat(result.Notes).Select(note => (JsonNode?)note).ToArray()),
+                ["shader"] = entry.Shader, ["target_shader"] = material.Shader, ["coverage"] = VmatCoverage.Report(entry), ["painted_faces"] = faces,
+                ["source_provenance"] = SemanticMaterials.MaterialProvenance(entry)
+            });
+        }
         var aliasAudits = WriteAliases(payload, folder, required, aliases, audits, written, context);
         var reportPath = Path.Combine(destination, "material-report.json");
         Json.Save(reportPath, new JsonObject { ["materials"] = audits, ["aliases"] = aliasAudits });
         written.Add(reportPath);
         return written;
     }
+
+    /// <summary>The material report's account of how a painted blend's second layer reaches Source 1.</summary>
+    private static string PaintedLayerNote(int faces) =>
+        $"Painted layer B of a Source 2 two-way blend, shown on the {faces} face(s) whose centre Source 2 paints past the blend mask. " +
+        "VertexLitGeneric has no second layer, so the paint edge follows whole triangles instead of the mask's pixels and has no soft fade.";
 
     private static JsonArray WriteAliases(string payload, string folder, JsonObject required, JsonObject aliases, JsonArray audits, List<string> written, PortContext context)
     {

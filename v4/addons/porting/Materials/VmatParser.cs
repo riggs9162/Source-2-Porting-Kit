@@ -407,6 +407,9 @@ public static partial class VmatParser
         return blend with { Mask = Resolve(raw, vmatPath, textureRoot, blend.Notes) };
     }
 
+    /// <summary>The exact authored repeat of a two-way blend's second layer and mask against its first, g_vTexCoordScale2, or one for any other material.</summary>
+    public static (double U, double V) TwoWayLayerScale(string vmatPath) => VmatLayers.TwoWayLayerScale(ReadText(vmatPath));
+
     private static string RelativeDirectory(string path, string? root)
     {
         if (root is null) return "";

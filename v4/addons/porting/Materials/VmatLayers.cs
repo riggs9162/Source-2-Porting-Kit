@@ -95,6 +95,15 @@ public static partial class VmatLayers
         return new(mask, null, repeat, shader == TwoWayShader || projectedMask ? repeat : (1, 1), notes);
     }
 
+    /// <summary>The unrounded g_vTexCoordScale2 of a two-way blend, or one for any other material.</summary>
+    public static (double U, double V) TwoWayLayerScale(string text)
+    {
+        var document = KeyValues.Parse(text);
+        if (document.Pairs.Count != 1 || document.Pairs[0].Value is not KeyValueBlock block) return (1.0, 1.0);
+        var fields = block.Scalars();
+        return fields.GetValueOrDefault("shader", "").Equals(TwoWayShader, StringComparison.OrdinalIgnoreCase) ? AuthoredScale(fields) : (1.0, 1.0);
+    }
+
     private static (double Across, double Down) AuthoredScale(IReadOnlyDictionary<string, string> fields)
     {
         var scale = fields.TryGetValue("g_vTexCoordScale2", out var raw) ? VmatParser.ParseRgba(raw) : null;

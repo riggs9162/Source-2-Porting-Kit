@@ -9,7 +9,9 @@ public sealed record PropPortResult(string Qc, List<string> Files, JsonObject Re
 /// <summary>Assembles static and animated prop sources for the one-click model workflow.</summary>
 public static partial class PropPort
 {
-    private sealed record Ported(string Qc, List<string> Files, JsonObject Physics, List<string> Warnings, List<string> LodLines, bool Partitioned);
+    private sealed record Ported(string Qc, List<string> Files, JsonObject Physics, List<string> Warnings, List<string> LodLines, bool Partitioned, Dictionary<string, int>? Painted = null);
+
+    private const string TwoWayShader = "vr_simple_2way_blend.vfx";
 
     [GeneratedRegex(@"^\$texturegroup\s+""[^""]*""\s*\{(.*?)^\}", RegexOptions.Multiline | RegexOptions.Singleline)]
     private static partial Regex TextureGroup();
@@ -94,6 +96,40 @@ public static partial class PropPort
                 throw new InvalidDataException($"Materials {resources[name]} and {token} share the compiler name {name}");
         }
         return resources;
+    }
+
+    /// <summary>Whether any primitive carries the per-vertex blend paint a baked Source 2 world mesh keeps.</summary>
+    private static bool HasPaint(JsonObject document) =>
+        document.Get("meshes").Arr().SelectMany(mesh => mesh.Get("primitives").Arr()).Any(primitive => primitive.Get("attributes").Has("_TEXCOORD_4"));
+
+    /// <summary>Reads the two-way painted blends among a model's materials from their VMATs, for <see cref="PaintedLayers"/>.</summary>
+    /// <remarks>Only a mesh carrying paint asks, so a model without it never reads a mask. The mask repeats as layer B does,
+    /// g_vTexCoordScale2 times layer A's own g_vTexCoordScale. A mask that cannot be found reads as one half, the middle of the paint.</remarks>
+    private static Dictionary<string, PaintedLayer> PaintedBlends(JsonObject document, string? materialRoot, List<string> warnings)
+    {
+        var layers = new Dictionary<string, PaintedLayer>(StringComparer.Ordinal);
+        if (string.IsNullOrEmpty(materialRoot) || !Directory.Exists(materialRoot) || !HasPaint(document)) return layers;
+        foreach (var material in document.Get("materials").Arr())
+        {
+            var vmat = material.Get("extras").Get("vmat");
+            if (!vmat.Get("ShaderName").Str().Equals(TwoWayShader, StringComparison.OrdinalIgnoreCase)) continue;
+            var token = Resources.Token(vmat.Get("Name").Str());
+            var name = PythonText.PosixName(token).ToLowerInvariant();
+            var path = new[] { token, token.Replace("/materials/", "/") }.Select(key => Path.Combine(materialRoot, key + ".vmat")).FirstOrDefault(File.Exists);
+            if (path is null || layers.ContainsKey(name)) continue;
+            var entries = VmatParser.ParseLayers(path, materialRoot, materialRoot);
+            if (entries.Count != 2 || !entries[1].Buildable)
+            {
+                warnings.Add($"{token} is painted, but its second layer has no colour to port, so it shows only the first layer");
+                continue;
+            }
+            var blend = VmatParser.ParseBlend(path, materialRoot);
+            var mask = blend?.MaskConstant is { } constant ? Textures.UniformScalar(constant) : Textures.LoadScalar(blend?.Mask, 1024) ?? Textures.UniformScalar(0.5);
+            var (layerU, layerV) = VmatParser.TwoWayLayerScale(path);
+            var (baseU, baseV) = entries[0].TexCoordScale;
+            layers[name] = new(name, mask, (baseU * layerU, baseV * layerV));
+        }
+        return layers;
     }
 
     /// <summary>Collects every material name the compiled model will reference.</summary>
@@ -199,15 +235,16 @@ public static partial class PropPort
     /// <param name="collision">Off writes no <c>$collisionmodel</c>, as a skybox prop wants: nothing can reach it, and
     /// a hull shrunk with the model would fall under vphysics' minimum sizes.</param>
     /// <param name="collisionLimit">The largest model, in units, given collision; zero has no limit.</param>
+    /// <param name="painted">The painted blends whose layer B faces get a material of their own.</param>
     private static Ported PortStatic(ModelSet modelSet, string outDir, string modelname, string cdmaterials, List<(double Distance, string Source)> lodSources, bool rigid, bool collision,
-        int collisionLimit, PortContext? context)
+        int collisionLimit, IReadOnlyDictionary<string, PaintedLayer> painted, PortContext? context)
     {
         var mass = AuthoredMass(modelSet.RenderPath);
         var options = new ConversionOptions
         {
             ModelnamePrefix = PythonText.PosixParent(modelname), Cdmaterials = cdmaterials, ExportAnimations = false, Rigid = rigid, PreserveFolders = false, ReplaceExisting = true,
             AutoMass = mass is null, StaticMass = mass is { } authored && authored != 0 ? authored : 10.0, ExportPhysics = collision,
-            SkipPhysicsForLarge = collisionLimit > 0, LargeModelThreshold = collisionLimit > 0 ? collisionLimit : double.MaxValue
+            SkipPhysicsForLarge = collisionLimit > 0, LargeModelThreshold = collisionLimit > 0 ? collisionLimit : double.MaxValue, PaintedLayers = painted
         };
         var converted = GltfSmd.ConvertModelSet(modelSet, options, modelSet.BaseDir, outDir, context);
         if (!converted.Ok) throw new InvalidDataException(converted.Reason.Length > 0 ? converted.Reason : $"Conversion returned {converted.Status}");
@@ -220,7 +257,7 @@ public static partial class PropPort
                 ["mass_source"] = mass is not null ? "authored" : "surfaceprop_density"
             }
             : new JsonObject { ["collision"] = false, ["surfaceprop"] = converted.Surfaceprop };
-        return new(qc, [.. converted.Files, .. lodFiles], physics, [.. converted.Warnings], lodLines, partitioned);
+        return new(qc, [.. converted.Files, .. lodFiles], physics, [.. converted.Warnings], lodLines, partitioned, converted.PaintedFaces);
     }
 
     /// <summary>Writes a dynamic prop with its native skeleton, authored clips and bone-following collision.</summary>
@@ -247,8 +284,10 @@ public static partial class PropPort
     /// <param name="overrides">The project's loop choices and the extra skins it adds to this model.</param>
     /// <param name="skyboxScale">Above zero, writes the skybox form instead: the static form shrunk by this 3D skybox
     /// scale, with no collision.</param>
+    /// <param name="materialRoot">The extracted VMATs. A static mesh Source 2 painted between two blend layers reads its blends
+    /// here and moves its layer B faces onto <c>&lt;material&gt;_layer_b</c>, listed under <c>material_layers</c> in the report.</param>
     public static PropPortResult Port(string glbPath, string outDir, string modelname, string cdmaterials = "models/", PortContext? context = null, bool staticVariant = false,
-        ModelOverrides? overrides = null, int skyboxScale = 0)
+        ModelOverrides? overrides = null, int skyboxScale = 0, string? materialRoot = null)
     {
         var skybox = skyboxScale > 0;
         staticVariant |= skybox;
@@ -264,15 +303,20 @@ public static partial class PropPort
         var animated = skinned && !staticVariant;
         var manifest = Path.ChangeExtension(glbPath, ".lods.json");
         var lodSources = File.Exists(manifest) ? NativePort.LoadLodSources(manifest) : [];
+        var paintWarnings = new List<string>();
         var ported = animated
             ? PortAnimated(glbPath, modelSet, outDir, modelname, cdmaterials, overrides, context)
-            : PortStatic(modelSet, outDir, modelname, cdmaterials, lodSources, skinned, !skybox, overrides.CollisionSizeLimit, context);
+            : PortStatic(modelSet, outDir, modelname, cdmaterials, lodSources, skinned, !skybox, overrides.CollisionSizeLimit, PaintedBlends(document, materialRoot, paintWarnings), context);
         context?.Check();
         var resources = MaterialResources(document, fidelity, lodSources);
+        var painted = ported.Painted ?? [];
+        var layerSources = painted.Keys.ToDictionary(layer => layer, layer => resources[layer[..^PaintedLayers.Suffix.Length]], StringComparer.Ordinal);
+        if (layerSources.Keys.FirstOrDefault(resources.ContainsKey) is { } clash) throw new InvalidDataException($"The painted layer material {clash} would replace an exported VMAT of the same name");
         var used = RenderMaterials(ported.Qc, ported.Files);
-        var unresolved = used.Where(name => !resources.ContainsKey(name.ToLowerInvariant())).Order(StringComparer.Ordinal).ToList();
+        var authoredUsed = used.Where(name => !layerSources.ContainsKey(name.ToLowerInvariant())).ToList();
+        var unresolved = authoredUsed.Where(name => !resources.ContainsKey(name.ToLowerInvariant())).Order(StringComparer.Ordinal).ToList();
         if (unresolved.Count > 0) throw new InvalidDataException("Materials without an exported VMAT resource: " + string.Join(", ", unresolved));
-        var tokens = used.Select(name => resources[name.ToLowerInvariant()]).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        var tokens = authoredUsed.Select(name => resources[name.ToLowerInvariant()]).Concat(layerSources.Values).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
         var targets = new JsonObject();
         foreach (var token in tokens) targets[token] = Resources.AddonMaterial(token);
         if (tokens.Select(Resources.AddonMaterial).Distinct(StringComparer.Ordinal).Count() != tokens.Count)
@@ -286,6 +330,8 @@ public static partial class PropPort
         var aliases = new JsonObject();
         if (overrides.ExtraSkins.Count > 0) (families, aliases) = AddExtraSkins(ported.Qc, modelSet.Skins, used, resources, overrides.ExtraSkins);
         var warnings = ported.Warnings;
+        warnings.AddRange(paintWarnings);
+        if (painted.Count > 0 && lodSources.Count > 0) warnings.Add("Painted blend layers are split on the full-detail mesh only; its lower LODs show the first layer.");
         if (fidelity.Get("groups").Bool()) warnings.Add("Source bodygroups are combined into one body; every mesh group choice renders together.");
         var distinct = warnings.Distinct(StringComparer.Ordinal).ToList();
         var report = new JsonObject
@@ -297,6 +343,16 @@ public static partial class PropPort
             ["lod_count"] = lodSources.Count, ["physics"] = ported.Physics,
             ["engine_validation"] = "not_run", ["warnings"] = new JsonArray(distinct.Select(warning => (JsonNode?)warning).ToArray())
         };
+        if (layerSources.Count > 0)
+        {
+            var layers = new JsonObject();
+            foreach (var (layer, token) in layerSources.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+            {
+                var parent = PythonText.PosixParent(Resources.AddonMaterial(token));
+                layers[parent == "." ? layer : $"{parent}/{layer}"] = new JsonObject { ["source"] = token, ["faces"] = painted[layer] };
+            }
+            report["material_layers"] = layers;
+        }
         if (staticVariant) report["static_variant"] = true;
         if (skybox)
         {
