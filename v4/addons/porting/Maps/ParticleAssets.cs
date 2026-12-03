@@ -4,11 +4,12 @@ using System.Text.RegularExpressions;
 
 namespace PortingKit.Addons.Porting;
 
-/// <summary>Exports a map's particle systems and their textures, converts them and writes the addon files that load them.</summary>
+/// <summary>Exports particle systems and their textures, converts them and writes the addon files that load them.</summary>
 /// <remarks>Systems are exported with every child they name, a level at a time. The finished addon gets one
-/// <c>particles/&lt;map&gt;.pcf</c>, the per-map manifest <c>maps/&lt;map&gt;_particles.txt</c> the engine reads when the map
-/// loads, and a shared Lua file that registers and precaches the systems, so they also work when the map's content is
-/// loaded into another map.</remarks>
+/// <c>particles/&lt;name&gt;.pcf</c>, for a map the per-map manifest <c>maps/&lt;map&gt;_particles.txt</c> the engine reads
+/// when the map loads, and a shared Lua file that registers and precaches the systems, so they also work in any map. The
+/// Lua registers them again once the map has spawned its entities, because the map's own particle manifest replaces the
+/// particle files registered before it.</remarks>
 public static partial class ParticleAssets
 {
     [GeneratedRegex(@"m_ChildRef\s*=\s*resource:""([^""]+)""")]
@@ -21,7 +22,7 @@ public static partial class ParticleAssets
     private static partial Regex VmatTexture();
 
     public static async Task<Dictionary<string, string>> PortAsync(string vrf, IReadOnlyList<string> packs, IReadOnlyCollection<string> effects, string mapName,
-        string space, int maxSize, string work, string addon, List<string> notes, PortContext context)
+        string space, int maxSize, string work, string addon, List<string> notes, PortContext context, string? prefix = null, bool mapManifest = true)
     {
         var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (effects.Count == 0) return names;
@@ -87,17 +88,20 @@ public static partial class ParticleAssets
             return materials[encoded] = relative + ".vmt";
         }
 
-        var port = new ParticlePort(mapName + "_", Material, Load, notes);
+        var port = new ParticlePort(prefix ?? mapName + "_", Material, Load, notes);
         foreach (var effect in effects)
             if (port.Convert(effect) is { } name) names[effect] = name;
         if (names.Count == 0) return names;
         var pcf = $"particles/{mapName}.pcf";
         port.Save(Path.Combine(addon, pcf.Replace('/', Path.DirectorySeparatorChar)));
-        Fmt.WriteText(Path.Combine(addon, "maps", $"{mapName}_particles.txt"), $"particles_manifest\n{{\n\t\"file\" \"{pcf}\"\n}}\n");
+        if (mapManifest) Fmt.WriteText(Path.Combine(addon, "maps", $"{mapName}_particles.txt"), $"particles_manifest\n{{\n\t\"file\" \"{pcf}\"\n}}\n");
         var lua = new StringBuilder();
-        lua.Append($"--- Registers and precaches the particle systems ported with {mapName}, so they also work when its content is loaded into another map.\n");
-        lua.Append($"game.AddParticles(\"{pcf}\")\n\n");
-        foreach (var name in port.Systems.Select(system => system.Name).Distinct().Order(StringComparer.Ordinal)) lua.Append($"PrecacheParticleSystem(\"{name}\")\n");
+        lua.Append($"--- Registers and precaches the particle systems in {pcf}, now and again once the map has spawned its entities, because the map's own particle manifest replaces what was registered before it.\n");
+        lua.Append("local function register()\n");
+        lua.Append($"    game.AddParticles(\"{pcf}\")\n\n");
+        foreach (var name in port.Systems.Select(system => system.Name).Distinct().Order(StringComparer.Ordinal)) lua.Append($"    PrecacheParticleSystem(\"{name}\")\n");
+        lua.Append("end\n\nregister()\n");
+        lua.Append($"hook.Add(\"InitPostEntity\", \"{mapName}.particles\", register)\n");
         Fmt.WriteText(Path.Combine(addon, "lua", "autorun", $"{mapName}_particles.lua"), lua.ToString());
         context.Log($"Ported {names.Count} particle effect(s) into {pcf}");
         return names;

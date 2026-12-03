@@ -67,6 +67,11 @@ public sealed class ParticlePort(string prefix, Func<string, string> material, F
             if (child.Get("m_bDisableChild").Bool()) continue;
             var reference = child.Get("m_ChildRef").Str();
             if (reference.Length == 0 || Convert(reference) is not { } childName) continue;
+            if (child.Get("m_bEndCap").Bool())
+            {
+                notes.Add($"Particle {Path.GetFileName(effect)}: end cap child {childName} is ported as its own system, because a Source 1 child would play at once; start it where the effect is stopped");
+                continue;
+            }
             children.Add(document.AddElement(childName, "DmeParticleChild").With("child", systems[childName]).With("delay", (float)child.Get("m_flDelay").Dbl()));
         }
         if (renderers.Count == 0) notes.Add($"Particle {effect} has no renderer Source 1 can draw");
@@ -153,6 +158,19 @@ public sealed class ParticlePort(string prefix, Func<string, string> material, F
             var vmt = material(new SpriteSpec(surface, false, 1, 0, 1).Encode());
             return (Op("render_animated_sprites").With("animation rate", 0f).With("orientation_type", 0), vmt);
         }
+        if (type == "C_OP_RenderTrails")
+        {
+            var texture = item.Get("m_hTexture").Str();
+            if (texture.Length == 0) return (null, "");
+            var vmt = material(SpriteSpec.From(texture, item).Encode());
+            var tint = item.Get("m_vEndTrailTintFactor").Doubles();
+            var tail = tint.Length >= 4 ? new DmxVector4(tint[0], tint[1], tint[2], tint[3]) : new DmxVector4(1, 1, 1, Number(item.Get("m_flTailAlphaScale"), 1));
+            var renderer = Op("render_sprite_trail").With("animation rate", (float)Number(item.Get("m_flAnimationRate"), 0.1))
+                .With("max length", (float)Number(item.Get("m_flMaxLength"), 2000)).With("min length", (float)Number(item.Get("m_flMinLength"), 0))
+                .With("length fade in time", (float)Number(item.Get("m_flLengthFadeInTime"), 0)).With("ignore delta time", item.Get("m_bIgnoreDT").Bool())
+                .With("constrain radius to length", item.Get("m_bConstrainRadiusToLength").Bool(true)).With("tail color and alpha scale factor", tail);
+            return (renderer, vmt);
+        }
         if (type == "C_OP_RenderRopes" || type == "C_OP_RenderCables")
         {
             var texture = item.Get("m_hTexture").Str();
@@ -210,6 +228,25 @@ public sealed class ParticlePort(string prefix, Func<string, string> material, F
             case "C_INIT_PositionOffset":
                 return Op("Position Modify Offset Random").With("offset min", Vector(item.Get("m_OffsetMin"), V3.Zero)).With("offset max", Vector(item.Get("m_OffsetMax"), V3.Zero))
                     .With("offset in local space 0/1", item.Get("m_bLocalCoords").Bool());
+            case "C_INIT_RandomTrailLength":
+                return Op("Trail Length Random").With("length_min", (float)Number(item.Get("m_flMinLength"), 0.1)).With("length_max", (float)Number(item.Get("m_flMaxLength"), 0.1))
+                    .With("length_random_exponent", (float)Number(item.Get("m_flLengthRandExponent"), 1));
+            case "C_INIT_CreationNoise":
+                if (Field(item.Get("m_nFieldOutput"), 3) is not { } noiseField) return null;
+                return Op("Initial Scalar Noise").With("output field", noiseField).With("output minimum", (float)Number(item.Get("m_flOutputMin"), 0))
+                    .With("output maximum", (float)Number(item.Get("m_flOutputMax"), 1)).With("time noise coordinate scale", (float)Number(item.Get("m_flNoiseScale"), 0.1))
+                    .With("spatial noise coordinate scale", (float)Number(item.Get("m_flNoiseScaleLoc"), 0.001)).With("world time noise coordinate scale", (float)Number(item.Get("m_flWorldTimeScale"), 0))
+                    .With("time coordinate offset", (float)Number(item.Get("m_flOffset"), 0)).With("spatial coordinate offset", Vector(item.Get("m_vecOffsetLoc"), V3.Zero))
+                    .With("absolute value", item.Get("m_bAbsVal").Bool()).With("invert absolute value", item.Get("m_bAbsValInv").Bool());
+            case "C_INIT_CreateFromParentParticles":
+                return Op("Position From Parent Particles").With("Inherited Velocity Scale", (float)Number(item.Get("m_flVelocityScale"), 0))
+                    .With("Random Parent Particle Distribution", item.Get("m_bRandomDistribution").Bool());
+            case "C_INIT_NormalAlignToCP":
+                return Op("Normal Align to CP");
+            case "C_INIT_RemapCPtoScalar":
+                return RemapControlPointToScalar(item);
+            case "C_INIT_RemapCPtoVector":
+                return RemapControlPointToVector(item);
             default:
                 return null;
         }
@@ -256,9 +293,81 @@ public sealed class ParticlePort(string prefix, Func<string, string> material, F
             case "C_OP_SpinUpdate":
             case "C_OP_Spin":
                 return Op("Rotation Spin Roll").With("spin_rate_degrees", 360).With("spin_rate_min", 90).With("spin_stop_time", 0f);
+            case "C_OP_PositionLock":
+                return Op("Movement Lock to Control Point").With("control_point_number", (int)Number(item.Get("m_nControlPointNumber"), 0))
+                    .With("start_fadeout_min", (float)Number(item.Get("m_flStartTime_min"), 1)).With("start_fadeout_max", (float)Number(item.Get("m_flStartTime_max"), 1))
+                    .With("start_fadeout_exponent", (float)Number(item.Get("m_flStartTime_exp"), 1)).With("end_fadeout_min", (float)Number(item.Get("m_flEndTime_min"), 1))
+                    .With("end_fadeout_max", (float)Number(item.Get("m_flEndTime_max"), 1)).With("end_fadeout_exponent", (float)Number(item.Get("m_flEndTime_exp"), 1))
+                    .With("distance fade range", (float)Number(item.Get("m_flRange"), 0)).With("lock rotation", item.Get("m_bLockRot").Bool());
+            case "C_OP_ColorInterpolate":
+                var fade = item.Get("m_ColorFade").Doubles();
+                return Op("Color Fade").With("color_fade", fade.Length >= 3 ? new DmxColor(Byte(fade[0]), Byte(fade[1]), Byte(fade[2]), Byte(fade.Length > 3 ? fade[3] : 255)) : new DmxColor(255, 255, 255, 255))
+                    .With("fade_start_time", (float)Number(item.Get("m_flFadeStartTime"), 0)).With("fade_end_time", (float)Number(item.Get("m_flFadeEndTime"), 1))
+                    .With("ease_in_and_out", item.Get("m_bEaseInOut").Bool(true)).With("output field", 6);
+            case "C_OP_RemapCPtoScalar":
+                return RemapControlPointToScalar(item);
+            case "C_OP_RemapCPtoVector":
+                return RemapControlPointToVector(item);
+            case "C_OP_DistanceToCP":
+                if (Field(item.Get("m_nFieldOutput"), 3) is not { } distanceField) return null;
+                return Op("Remap Distance to Control Point to Scalar").With("control point", (int)Number(item.Get("m_nStartCP"), 0))
+                    .With("distance minimum", (float)Number(item.Get("m_flInputMin"), 0)).With("distance maximum", (float)Number(item.Get("m_flInputMax"), 128))
+                    .With("output field", distanceField).With("output minimum", (float)Number(item.Get("m_flOutputMin"), 0)).With("output maximum", (float)Number(item.Get("m_flOutputMax"), 1))
+                    .With("only active within specified distance", item.Get("m_bActiveRange").Bool()).With("output is scalar of initial random range", ScalesInitial(item));
+            case "C_OP_MovementRotateParticleAroundAxis":
+                return Op("Movement Rotate Particle Around Axis").With("Rotation Axis", Vector(item.Get("m_vecRotAxis"), new V3(0, 0, 1)))
+                    .With("Rotation Rate", (float)Number(item.Get("m_flRotRate"), 180)).With("Control Point", (int)Number(item.Get("m_nCPInput"), 0))
+                    .With("Use Local Space", item.Get("m_bLocalSpace").Bool());
+            case "C_OP_VectorNoise":
+                if (Field(item.Get("m_nFieldOutput"), 6) is not { } vectorNoiseField) return null;
+                return Op("Noise Vector").With("output field", vectorNoiseField).With("output minimum", Vector(item.Get("m_vecOutputMin"), V3.Zero))
+                    .With("output maximum", Vector(item.Get("m_vecOutputMax"), new V3(1, 1, 1))).With("noise coordinate scale", (float)Number(item.Get("m_fl4NoiseScale"), 0.01))
+                    .With("additive", item.Get("m_bAdditive").Bool());
+            case "C_OP_SetControlPointPositions":
+                return Op("Set Control Point Positions").With("First Control Point Number", (int)Number(item.Get("m_nCP1"), 1))
+                    .With("Second Control Point Number", (int)Number(item.Get("m_nCP2"), 2)).With("Third Control Point Number", (int)Number(item.Get("m_nCP3"), 3))
+                    .With("Fourth Control Point Number", (int)Number(item.Get("m_nCP4"), 4)).With("First Control Point Location", Vector(item.Get("m_vecCP1Pos"), new V3(128, 0, 0)))
+                    .With("Second Control Point Location", Vector(item.Get("m_vecCP2Pos"), new V3(0, 128, 0))).With("Third Control Point Location", Vector(item.Get("m_vecCP3Pos"), new V3(-128, 0, 0)))
+                    .With("Fourth Control Point Location", Vector(item.Get("m_vecCP4Pos"), new V3(0, -128, 0))).With("First Control Point Parent", (int)Number(item.Get("m_nCP1Parent"), 0))
+                    .With("Second Control Point Parent", (int)Number(item.Get("m_nCP2Parent"), 0)).With("Third Control Point Parent", (int)Number(item.Get("m_nCP3Parent"), 0))
+                    .With("Fourth Control Point Parent", (int)Number(item.Get("m_nCP4Parent"), 0)).With("Control Point to offset positions from", (int)Number(item.Get("m_nHeadLocation"), 0))
+                    .With("Set positions in world space", item.Get("m_bUseWorldLocation").Bool());
             default:
                 return null;
         }
+    }
+
+    /// <summary>A Source 2 particle attribute that Source 1 also has, or null for the attributes Source 2 added after 16.</summary>
+    private static int? Field(JsonNode? node, int fallback)
+    {
+        var text = node.Str();
+        var field = text.Length == 0 ? fallback : int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : -1;
+        return field is >= 0 and <= 16 ? field : null;
+    }
+
+    /// <summary>Whether a remap scales the value the particle was created with, which is what Source 1's
+    /// "output is scalar of initial random range" does.</summary>
+    private static bool ScalesInitial(JsonNode item) => item.Get("m_nSetMethod").Str() == "PARTICLE_SET_SCALE_INITIAL_VALUE";
+
+    private DmxElement? RemapControlPointToScalar(JsonNode item)
+    {
+        if (Field(item.Get("m_nFieldOutput"), 3) is not { } field) return null;
+        return Op("Remap Control Point to Scalar").With("input control point number", (int)Number(item.Get("m_nCPInput"), 0))
+            .With("input field 0-2 X/Y/Z", (int)Number(item.Get("m_nField"), 0)).With("input minimum", (float)Number(item.Get("m_flInputMin"), 0))
+            .With("input maximum", (float)Number(item.Get("m_flInputMax"), 1)).With("output field", field).With("output minimum", (float)Number(item.Get("m_flOutputMin"), 0))
+            .With("output maximum", (float)Number(item.Get("m_flOutputMax"), 1)).With("emitter lifetime start time (seconds)", (float)Number(item.Get("m_flStartTime"), -1))
+            .With("emitter lifetime end time (seconds)", (float)Number(item.Get("m_flEndTime"), -1)).With("output is scalar of initial random range", ScalesInitial(item));
+    }
+
+    private DmxElement? RemapControlPointToVector(JsonNode item)
+    {
+        if (Field(item.Get("m_nFieldOutput"), 0) is not { } field) return null;
+        return Op("Remap Control Point to Vector").With("input control point number", (int)Number(item.Get("m_nCPInput"), 0))
+            .With("input minimum", Vector(item.Get("m_vInputMin"), V3.Zero)).With("input maximum", Vector(item.Get("m_vInputMax"), V3.Zero))
+            .With("output field", field).With("output minimum", Vector(item.Get("m_vOutputMin"), V3.Zero)).With("output maximum", Vector(item.Get("m_vOutputMax"), V3.Zero))
+            .With("offset position", item.Get("m_bOffset").Bool()).With("accelerate position", item.Get("m_bAccelerate").Bool())
+            .With("local space CP", (int)Number(item.Get("m_nLocalSpaceCP"), -1)).With("emitter lifetime start time (seconds)", (float)Number(item.Get("m_flStartTime"), -1))
+            .With("emitter lifetime end time (seconds)", (float)Number(item.Get("m_flEndTime"), -1)).With("output is scalar of initial random range", ScalesInitial(item));
     }
 
     private DmxElement? Force(JsonNode item) => item.Get("_class").Str() switch
@@ -274,6 +383,9 @@ public sealed class ParticlePort(string prefix, Func<string, string> material, F
         "C_OP_WorldTraceConstraint" => Op("Collision via traces").With("amount of bounce", (float)Number(item.Get("m_flBounceAmount"), 0)).With("amount of slide", (float)Number(item.Get("m_flSlideAmount"), 0))
             .With("radius scale", (float)Number(item.Get("m_flRadiusScale"), 1)).With("collision group", item.Get("m_CollisionGroupName").Str("DEBRIS"))
             .With("kill particle on collision", item.Get("m_bKillonContact").Bool()),
+        "C_OP_ConstrainDistance" => Op("Constrain distance to control point").With("minimum distance", (float)Number(item.Get("m_fMinDistance"), 0))
+            .With("maximum distance", (float)Number(item.Get("m_fMaxDistance"), 100)).With("control point number", (int)Number(item.Get("m_nControlPointNumber"), 0))
+            .With("offset of center", Vector(item.Get("m_CenterOffset"), V3.Zero)).With("global center point", item.Get("m_bGlobalCenter").Bool()),
         _ => null
     };
 
