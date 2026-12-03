@@ -57,6 +57,14 @@ public sealed class DmxElement
         attributes[name] = value;
     }
 
+    /// <summary>Removes an attribute, returning whether it was there.</summary>
+    public bool Remove(string name)
+    {
+        if (!attributes.Remove(name)) return false;
+        order.Remove(name);
+        return true;
+    }
+
     /// <summary>Reads a single attribute as its exact stored type.</summary>
     public T Value<T>(string name)
     {

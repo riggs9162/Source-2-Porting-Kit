@@ -27,6 +27,10 @@ export, `modelsrc/<model>/` with a `build.json` describing the sources,
 those payloads. A static variant keeps its sources in `modelsrc/<model>/static/`, and a skybox variant in
 `modelsrc/<model>/skybox/`.
 
+Particle ports write only functions and attributes listed in `Maps/Source1Particles.cs`, a catalogue read
+from the unpack tables in Garry's Mod's 64-bit `client.dll`. Source 1 ignores an unknown name without an
+error, so anything outside the catalogue is removed and named in the job's report.
+
 A model ships only when its compile, repairs and audits all pass. Studiomdl drops
 morphs and LOD material replacements and rebuilds collision hulls, so `Compile/`
 restores them in the compiled files and then proves the result against the source.
