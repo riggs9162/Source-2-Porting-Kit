@@ -697,7 +697,7 @@ public static class MaterialBuilder
                     result.ToolTexture = $"{materialPath}/{name}_tool";
                 }
                 if (normal is not null) EncodeNormal(ApplyOutputCap(normal, "normal", options, context), Path.Combine(outputDir, name + "_normal.vtf"), result, options, context);
-                if (phong is not null) Encode(ApplyOutputCap(phong, "phong", options, context), Path.Combine(outputDir, name + "_phong.vtf"), result, options, context);
+                if (phong is not null) Encode(ApplyOutputCap(phong, "phong", options, context), Path.Combine(outputDir, name + "_phong.vtf"), result, options, context, keepSize: true);
                 if (energy is not null)
                 {
                     Encode(ApplyOutputCap(energy.Mask, "selfillum", options, context), Path.Combine(outputDir, name + "_selfillum.vtf"), result, options, context, flags: Textures.FlagSrgb);

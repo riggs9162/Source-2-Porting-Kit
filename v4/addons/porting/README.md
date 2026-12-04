@@ -45,7 +45,7 @@ These follow [gm_content_optimizer](https://github.com/wrefgtzweve/gm_content_op
 applied while porting, so nothing has to be cleaned up afterwards.
 
 - A texture whose pixels are all one value is stored at 4x4. It samples the same at
-  any size. Normal maps are left exactly as they were, and a brush material's base texture keeps its size, because that size sets
+  any size. Normal maps and Phong masks are left exactly as they were, and a brush material's base texture keeps its size, because that size sets
   the texture's scale in the world and what its hotspot rectangles measure.
 - A texture without alpha is stored as DXT1, and one with only on-or-off alpha as
   one-bit DXT1, when that reproduces every pixel. Particle sprites get this too.
