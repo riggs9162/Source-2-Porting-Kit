@@ -30,13 +30,17 @@ public static partial class VmatCoverage
         Rule("^(TextureAmbientOcclusion|TextureAmbientOcclusionA)$", Baked, "multiplied into the colour texture"),
         Rule("^(F_ALPHA_TEST|g_flAlphaTestReference)$", Translated, "$alphatest and $alphatestreference"),
         Rule("^F_RENDER_BACKFACES$", Translated, "$nocull"),
-        Rule("^(F_TRANSLUCENT|F_BLEND_MODE|F_ALPHA_BLEND)$", Translated, "$translucent"),
+        Rule("^(F_TRANSLUCENT|F_BLEND_MODE|F_ALPHA_BLEND)$", Translated, "$translucent, or $additive for vr_energy_field's additive mode"),
         Rule("^(F_ADDITIVE_BLEND|F_ADDITIVE_BLEND_OVER_ALPHA)$", Translated, "$additive"),
         Rule("^F_UNLIT$", Translated, "UnlitGeneric, with any glow added into the colour"),
         Rule("^g_flSelfIllumAlbedoFactor$", Baked, "the glow mask is coloured by the albedo"),
         Rule("^g_flOpacityScale$", Baked, "multiplied into the translucency"),
         Rule("^g_vSelfIllumScrollSpeed$", NoEquivalent, "a scrolling glow mask; Source 1's emissive pass can only scroll a flow texture"),
         Rule("^(F_SELF_ILLUM|g_flSelfIllumBrightness|g_flSelfIllumScale|g_vSelfIllumTint|g_flSelfIllumFlowAmount|g_flSelfIllumFlowSpeed|g_flSelfIllumFlowFrequency|g_flSelfIllumOverallScale)$", Translated, "self-illumination mask, tint, brightness and EmissiveBlend flow"),
+        Rule("^(F_RGB_WAVEFORM|F_SELF_ILLUM_CUSTOM_FLOW_TIMER|g_flSelfIllumCustomFlowTimer(Pass2)?|g_flBaseAlpha|TextureSelfIllumFlowPhaseDetail0[12]|TextureSelfIllumFlowWaveformPass2|g_flSelfIllum(Brightness|OverallScale|FlowAmount|FlowFrequency|FlowSpeed|FlowPhaseDetailStrength)Pass2|g_vSelfIllumTintPass2|g_flSelfIllumFlowPhaseDetail(0[12])?Strength|g_vSelfIllumFlowPhaseDetail0[12]UV(Scale|Offset)|g_vSelfIllumMaskUV(Scale|Offset))$", Translated, "vr_energy_field glow baked into the EmissiveBlend mask, flow and waveform textures"),
+        Rule("^(g_flWorldSpaceFlowWeight|g_flBaseFresnel|F_PLAY_DIRECTLY_AND_CLAMP_PASS_1)$", Approximated, "vr_energy_field: the world-space weight keeps its effect on the phase without the distance term, the base colour is lit without its Fresnel curve, and a clamped pass loops"),
+        Rule("^(g_flWorldSpaceFlowScale|g_vWorldSpaceFlowOrigin|g_flSelfIllumFresnel|g_flDissolve.*|g_vDissolveEdgeColor|TextureDissolveMap)$", NoEquivalent, "vr_energy_field's world-space phase offset, glow Fresnel and dissolve edge"),
+        Rule("^g_t[A-Z][A-Za-z0-9]*$", NotApplicable, "a compiled texture name; the port reads the authored texture it was built from"),
         Rule("^(F_TINT_MASK|g_flModelTintAmount)$", Translated, "$blendtintbybasealpha with the mask in basetexture alpha"),
         Rule("^g_vColorTint$", Baked, "multiplied into the colour texture"),
         Rule("^(g_flMetalness|g_flRoughness|F_METALNESS_TEXTURE|F_SPECULAR|F_SPECULAR_CUBE_MAP|F_AMBIENT_OCCLUSION_TEXTURE)$", Translated, "Phong and envmap response derived from roughness and metalness"),
@@ -58,7 +62,7 @@ public static partial class VmatCoverage
         Rule("^(g_flMetalness|g_flRoughness)[AB]$", Translated, "each layer's Phong and envmap response, derived from its own roughness and metalness"),
         Rule("^(TextureColorB|TextureNormalB|TextureRoughnessB|TextureAmbientOcclusionB|TextureBlendMask|TextureMask|g_vTexCoordScale2|F_BLEND)$", Approximated, "a second blended layer; brushes port it as WorldVertexTransition, a painted world mesh moves its layer B faces onto a _layer_b material, and other models keep the first layer"),
         Rule("^(F_GLASS|GlassTintColor|g_flGlassFresnelMaxOpacity)$", Approximated, "glass opacity at its Fresnel maximum and tint"),
-        Rule("^(F_REFLEX_SIGHT_ACTIVE|F_RETRO_REFLECTIVE|TextureRetroReflectiveMask|F_ANISOTROPIC_GLOSS|F_SPECULAR_CUBE_MAP_ANISOTROPIC_WARP|F_SPECULAR_TEXTURE|TextureSpecular|F_RGB_WAVEFORM)$", NoEquivalent, "specialised Source 2 shading with no Source 1 counterpart")
+        Rule("^(F_REFLEX_SIGHT_ACTIVE|F_RETRO_REFLECTIVE|TextureRetroReflectiveMask|F_ANISOTROPIC_GLOSS|F_SPECULAR_CUBE_MAP_ANISOTROPIC_WARP|F_SPECULAR_TEXTURE|TextureSpecular)$", NoEquivalent, "specialised Source 2 shading with no Source 1 counterpart")
     ];
 
     private static (Regex, string, string) Rule(string pattern, string status, string note) => (new Regex(pattern, RegexOptions.CultureInvariant), status, note);
