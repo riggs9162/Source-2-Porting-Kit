@@ -59,6 +59,29 @@ public static class WaveFile
         return null;
     }
 
+    /// <summary>Reads the loop a WAV file's markers describe.</summary>
+    /// <remarks>A sampler chunk gives both ends of its first loop. Without one, the first cue point starts a loop that
+    /// runs to the end of the file, which is how Source 1 reads a cue point on its own.</remarks>
+    /// <returns>The first and last sample of the loop, or null when the file carries no loop.</returns>
+    public static (int Start, int End)? ReadLoop(ReadOnlySpan<byte> file)
+    {
+        if (file.Length < 12 || !file[..4].SequenceEqual("RIFF"u8) || !file.Slice(8, 4).SequenceEqual("WAVE"u8)) return null;
+        (int Start, int End)? cue = null;
+        var position = 12;
+        while (position + 8 <= file.Length)
+        {
+            var size = (long)BinaryPrimitives.ReadUInt32LittleEndian(file[(position + 4)..]);
+            var body = position + 8;
+            var chunk = file.Slice(body, (int)Math.Max(0, Math.Min(size, file.Length - body)));
+            if (file.Slice(position, 4).SequenceEqual("smpl"u8) && chunk.Length >= 36 + 24 && BinaryPrimitives.ReadInt32LittleEndian(chunk[28..]) > 0)
+                return (BinaryPrimitives.ReadInt32LittleEndian(chunk[44..]), BinaryPrimitives.ReadInt32LittleEndian(chunk[48..]));
+            if (file.Slice(position, 4).SequenceEqual("cue "u8) && chunk.Length >= 4 + 24 && BinaryPrimitives.ReadInt32LittleEndian(chunk) > 0)
+                cue = (BinaryPrimitives.ReadInt32LittleEndian(chunk[24..]), 0);
+            position = (int)Math.Min(int.MaxValue, body + size + (size & 1));
+        }
+        return cue;
+    }
+
     /// <summary>Writes a PCM WAV file, with a loop when one is given.</summary>
     /// <remarks>Source 1 loops a sound only when its file carries a cue point, and reads the loop's end from a sampler
     /// chunk. Both are written, from the loop's exact sample positions.</remarks>

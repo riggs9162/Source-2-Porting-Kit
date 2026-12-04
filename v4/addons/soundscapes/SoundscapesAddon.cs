@@ -9,6 +9,7 @@ public sealed class SoundscapesAddon : IAddon
     {
         context.Register<ITool>("list", new SoundscapeListTool());
         context.Register<ITool>("port", new SoundscapePortTool());
+        context.Register<ITool>("sounds", new SoundPortTool());
         context.Register<IDesktopPage>("porter", new SoundscapePage(context));
     }
 

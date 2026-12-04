@@ -201,6 +201,28 @@ soundscape, sound event, sound and note; read it as well as the job status, beca
 a sound that could not be decoded is a note, not a failure. See the
 [soundscape guide](addons/soundscapes/README.md) for what is translated and how.
 
+## Sounds
+
+`soundscapes/sounds` ports sounds without a soundscape, and has a sidebar form,
+**Sounds > Sound port**. Loops become WAV files with loop points and the rest Ogg
+Vorbis. With an addon's `sound` folder as the source, the addon as the output and an
+empty `sound_prefix`, it optimises the addon in place.
+
+```json
+{
+  "source": "vpk:S:/SteamLibrary/steamapps/common/Half-Life Alyx/game/hlvr/pak01_dir.vpk:sounds/",
+  "sounds": "ambient/wind/*",
+  "output": "A:/ports/wind",
+  "sound_prefix": "my_ports/hlvr"
+}
+```
+
+`format` is `auto`, `wav` or `ogg`. `loop_names` marks loops by file name for sources
+without loop points. `references` lists scripts and Lua files whose sound paths are
+moved to the new extensions. `move_originals` moves replaced files and duplicates into
+the job folder. Read `sound-report.json`: a sound that could not be decoded is a note,
+not a failure. See the [sound port guide](addons/soundscapes/README.md#sound-port).
+
 ## MCP connection
 
 Build first, then run this to print a ready-to-use stdio server entry with absolute

@@ -2,7 +2,9 @@
 
 Ports soundscapes from a Source 2 game into a Garry's Mod addon folder. It adds
 **Sounds > Soundscape port** to the sidebar, and `soundscapes/list` and
-`soundscapes/port` to the CLI and MCP.
+`soundscapes/port` to the CLI and MCP. It also adds **Sounds > Sound port**
+(`soundscapes/sounds`), which ports or optimises sounds without a soundscape; see
+[Sound port](#sound-port).
 
 One port writes three things:
 
@@ -116,6 +118,85 @@ port gives the bed and the placement, so expect to set some levels by ear.
 Whether Garry's Mod reads `origin` in a soundscape rule has not been checked in the
 game. The Valve wiki lists it for Left 4 Dead and later.
 
+## Sound port
+
+**Sounds > Sound port** writes sounds into an addon's `sound` folder in the smallest
+form Source 1 still plays correctly.
+
+| Sound | Written as |
+| --- | --- |
+| Loops | 16-bit PCM WAV with a cue point and a sampler chunk |
+| Plays once | Ogg Vorbis, quality 3, without tags |
+| Rate other than 11025, 22050 or 44100 Hz | Resampled to 44100 Hz, with the loop moved to match |
+| More than two channels | Its front pair |
+
+A sound loops when its source says so: the loop points in a compiled sound's header,
+or the cue point and sampler chunk of a WAV file. Header loops are exact, and MP3 audio
+is cut to the header's sample count as in the soundscape port. A loose MP3 or OGG
+carries no loop, so **Loop names** marks one by its file name, `*_lp*` by default, and
+it loops over the whole file. The report marks those loops `approximated`, because MP3
+padding can leave a small gap where the loop wraps. Port from the game's pack when you
+can.
+
+**Format** set to `wav` writes everything as WAV, and `ogg` writes everything as Ogg
+Vorbis. Source 1 cannot loop an Ogg Vorbis file, so `ogg` plays loops once and says so.
+Garry's Mod plays Ogg Vorbis through its sound engine, but `SoundDuration` reads the
+length of an Ogg Vorbis file wrongly, so Lua that times something by it should use a
+WAV.
+
+### Sources
+
+| Source | Paths |
+| --- | --- |
+| `vpk:<pack>_dir.vpk:sounds/` or a folder in it | `sounds/ambient/wind.vsnd` becomes `sound/<sound folder>/ambient/wind` |
+| `vpk:<pack>_dir.vpk:sounds/ambient/wind.vsnd` | One sound |
+| A pack's `_dir.vpk` | Its `sounds/` folder |
+| A folder of `.vsnd_c`, `.wav`, `.flac`, `.ogg` or `.mp3` files | Relative to the folder, with a leading `sounds/` or `sound/` dropped |
+
+**Sounds** narrows the port to paths without their extension, one per line, with `*`
+as a wildcard: `ambient/wind/*`.
+
+### Optimising an addon in place
+
+Give the addon's `sound` folder as the source, the addon as the output, and leave
+**Sound folder** empty, so every sound keeps its path.
+
+- A WAV that is already right, and an Ogg Vorbis file Source 1 plays, are left as
+  they are, so running the port again changes nothing.
+- Files that share a path but not an extension are duplicates. The lossless one is
+  ported, in the order `.vsnd_c`, `.wav`, `.flac`, `.ogg`, `.mp3`.
+- **Move replaced originals to the job folder** moves every file a new one replaces,
+  and every duplicate, into the job's `originals` folder. Nothing is deleted.
+- **Scripts to update** takes soundscape scripts, sound scripts and Lua files. Every
+  path in them to a sound the port wrote is pointed at its new extension. Paths match
+  without their extension, so one that named the wrong extension is mended too. Paths
+  to other sounds, such as stock Half-Life 2 ones, are left alone. Each file is
+  rewritten byte for byte, and its old copy goes to the job's `scripts-before` folder.
+
+The Soundscape port writes `.wav` paths for every sound. Run the Sound port over its
+output with that script and Lua file under **Scripts to update** to shrink the
+one-shot sounds without breaking them.
+
+### Agents
+
+```json
+{
+  "source": "S:/Garry's Mod Addons/My Addon/sound",
+  "output": "S:/Garry's Mod Addons/My Addon",
+  "sound_prefix": "",
+  "references": "S:/Garry's Mod Addons/My Addon/scripts/soundscapes_my_map.txt\nS:/Garry's Mod Addons/My Addon/lua/autorun/my_sound_events.lua",
+  "move_originals": "true"
+}
+```
+
+```powershell
+& .\v4\Backport.cmd submit soundscapes/sounds --json-file inputs.json
+```
+
+The job's `sound-report.json` lists every sound with its format, where its loop came
+from (`header`, `file`, `name` or `none`), the duplicates it replaced, and every
+script path that matched no ported sound.
+
 ## Agents
 
 ```json
@@ -145,5 +226,5 @@ soundscape, definition, sound and note.
 | `Source/` | Opening a pack or folder, and finding ffmpeg and Source 2 Viewer |
 | `Events/` | Sound events, their `base` chains, and resolving one to the files it plays |
 | `Port/` | Soundscape conversion and the Lua writer |
-| `Audio/` | Reading compiled sounds and writing looped WAV files |
-| `Tools/`, `UI/` | The two operations, the desktop page and its player |
+| `Audio/` | Reading compiled sounds, decoding loose ones, writing looped WAV and Ogg Vorbis files |
+| `Tools/`, `UI/` | The three operations, the Soundscape port page and its player |

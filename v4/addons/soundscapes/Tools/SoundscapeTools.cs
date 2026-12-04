@@ -182,7 +182,7 @@ public sealed class SoundscapePortTool : ITool
         File.WriteAllText(path, text, new UTF8Encoding(false));
     }
 
-    private static void RequireRelative(string path, string what)
+    internal static void RequireRelative(string path, string what)
     {
         if (path.Contains(':') || path.Split('/').Any(part => part is ".." or ".") || path.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
             throw new InvalidDataException($"{what} must be a plain relative folder such as my_name/hlvr.");

@@ -16,6 +16,7 @@ still needs setting up, and the latest jobs. The sidebar groups the tools under
 - **Materials > Texture set port** builds materials from loose PNG or TGA textures.
 - **Materials > Hotspot editor** edits trim-sheet regions.
 - **Sounds > Soundscape port** ports soundscapes with their sound events and sounds.
+- **Sounds > Sound port** ports sounds on their own: loops as looped WAV, the rest as Ogg Vorbis.
 
 Particles have no tool of their own yet: the Map port converts the particle systems a
 map uses.
@@ -282,6 +283,21 @@ Source 1 are kept as written. See the [soundscape guide](addons/soundscapes/READ
 for how events, volumes, placement and loops are translated, and what Source 1
 cannot play.
 
+## Port sounds
+
+**Sounds > Sound port** ports sounds without a soundscape. Paste a pack folder such as
+`vpk:...pak01_dir.vpk:sounds/ambient/`, or a folder of loose sounds, and choose the
+addon folder to write into. Looping sounds become WAV files with their loop points,
+because Source 1 only loops a WAV with a cue point. Everything else becomes Ogg Vorbis
+at a tenth of the size. Rates Source 1 cannot play are resampled to 44100 Hz, with the
+loop moved to match.
+
+Point it at an addon's own `sound` folder with an empty **Sound folder** to optimise
+the addon where it is. Duplicate files keep the lossless copy, **Scripts to update**
+points soundscape scripts and Lua files at the new extensions, and **Move replaced
+originals** keeps the old files in the job folder. See the
+[sound port guide](addons/soundscapes/README.md#sound-port).
+
 ## Personalize your workshop
 
 Open **Settings** and use its **Appearance** section. Choose Graphite, Blueprint,
@@ -304,7 +320,7 @@ v4/
   addons/                   # Independently built, automatically discovered folders
     hotspot/                # Editor, formats, texture previews, and agent operations
     porting/                # Model and material porting
-    soundscapes/            # Soundscape browser, conversion, sound events, and sounds
+    soundscapes/            # Soundscape browser, conversion, sound events, and the Sound port
   src/
     Kit.Contracts/          # UI-independent add-on, tool, asset, and service APIs
     Kit.Core/               # Loader, jobs, hooks, settings, workspaces, cache, processes
