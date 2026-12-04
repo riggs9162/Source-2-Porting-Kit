@@ -397,7 +397,7 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
             var check = Studiomdl.CheckCompiledModel(mdl, geometry);
             if (!check.Ok) throw new InvalidDataException(string.Join("; ", check.Problems()));
             var outputs = new List<string> { mdl };
-            outputs.AddRange(check.Siblings.Keys);
+            outputs.AddRange(Studiomdl.Shipped(check.Siblings.Keys));
             if (geometry) await CompiledStage.FinalizeAsync(options, descriptor, destination, qc, mdl, payload, physicsAudits, modelAudits, context);
             var ani = Path.ChangeExtension(mdl, ".ani");
             if (File.Exists(ani)) outputs.Add(ani);

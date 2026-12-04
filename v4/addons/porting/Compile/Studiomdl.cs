@@ -45,6 +45,16 @@ public static partial class Studiomdl
     /// <summary>The VTX flavours studiomdl writes. Garry's Mod loads dx90; the others are checked when present.</summary>
     public static readonly string[] VtxSuffixes = [".dx90.vtx", ".dx80.vtx", ".sw.vtx"];
 
+    /// <summary>The compiled files worth shipping beside a model.</summary>
+    /// <remarks>Garry's Mod loads only the dx90 mesh strips, so the dx80 and software flavours are dead weight in an addon.
+    /// They are kept when no dx90 file was written, so a model never ships without strips.</remarks>
+    public static IEnumerable<string> Shipped(IEnumerable<string> siblings)
+    {
+        var files = siblings.ToList();
+        if (!files.Any(file => file.EndsWith(VtxSuffixes[0], StringComparison.OrdinalIgnoreCase))) return files;
+        return files.Where(file => !VtxSuffixes.Skip(1).Any(suffix => file.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)));
+    }
+
     private static readonly string[] SdkVariables = ["VPROJECT", "SteamAppId", "SteamGameId"];
 
     /// <summary>The longest path studiomdl can write. It uses fixed 260-character buffers, terminator included, and
