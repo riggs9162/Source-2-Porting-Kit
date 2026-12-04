@@ -9,11 +9,10 @@ public sealed class NativePhysicsException(string message) : Exception(message);
 /// <summary>Generated collision QC and an audit of source parts and repaired hulls.</summary>
 public sealed record NativePhysicsResult(List<string> QcLines, JsonObject Report, List<string> Warnings);
 
-/// <summary>Writes rigidly weighted compound hulls for animated Source 1 bone followers, without inventing source joints.</summary>
+/// <summary>Writes the kinematic hulls of an animated prop as one rigid compound collision solid.</summary>
 /// <remarks>PHYS bind poses already map local hull vertices into Source-inch model space, so the collision SMD reuses the
-/// native reference skeleton with no glTF axis or unit conversion. No explicit joint constraints are invented for
-/// kinematic parts: studiomdl retains zero-limit defaults where it finds a physical parent, and prop_dynamic bone
-/// followers provide the intended motion.</remarks>
+/// native reference skeleton with no glTF axis or unit conversion. The hulls stay where the bind pose puts them and are
+/// all weighted to the physics root, so the compiled prop keeps a single solid and spawns as a prop, not a ragdoll.</remarks>
 public static partial class NativePhysics
 {
     private sealed record Part(int Index, string Bone, int Joint, double[] Transform, JsonArray Hulls);
@@ -251,13 +250,14 @@ public static partial class NativePhysics
         });
     }
 
-    /// <summary>Writes rigidly weighted compound hulls without inventing source joints.</summary>
+    /// <summary>Writes every kinematic hull into one rigid, concave collision solid on the physics root bone.</summary>
     /// <remarks>Each source part maps through m_boneParents into m_boneNames, and bind poses are indexed by part. All hulls
-    /// keep their own connected component. The report separates source volume, thickness repairs and physical ancestry.
-    /// studiomdl can lose physical ancestors while skipping nonphysical bones, so explicit constraints would reject
-    /// otherwise valid bone-follower parts. This is a kinematic prop, not a usable ragdoll. The caller supplies a
-    /// Source-inch native reference and retains its bones. Parts bound to the model origin follow the origin bone,
-    /// normally the skeleton root.</remarks>
+    /// keep their own connected component and become separate convex pieces of a single <c>$collisionmodel</c>, placed
+    /// where the bind pose puts them. One solid per part would make a <c>.phy</c> with several solids, which Garry's Mod
+    /// spawns as a ragdoll; a prop must keep one. The collision therefore follows the root bone only and does not move
+    /// with animated parts. The report separates source volume, thickness repairs and physical ancestry. The caller
+    /// supplies a Source-inch native reference and retains its bones. Parts bound to the model origin follow the origin
+    /// bone, normally the skeleton root.</remarks>
     public static NativePhysicsResult WriteKinematicPhysics(string physPath, string smdPath, string referencePath, IReadOnlyList<string> boneNames, string rootBone, string originBone = "")
     {
         var (header, parents) = ReferenceHeader(referencePath, boneNames);
@@ -274,10 +274,10 @@ public static partial class NativePhysics
         var reports = new List<JsonObject>();
         var warnings = new List<string>
         {
-            "Source 2 kinematic parts require prop_dynamic bone followers for animated collision; this collision model is not a ragdoll.",
-            "Collision bodies without an authored physical ancestor have no constraints: " + string.Join(", ", independent),
-            "No explicit joint constraints are emitted; compiler zero-limit defaults apply only where physical parents survive."
+            "Source 2 kinematic parts are merged into one collision solid in the bind pose, so collision does not follow animated parts."
         };
+        if (parts.Count == 1) warnings.Clear();
+        var rootJoint = parts.First(part => Fold(part.Bone) == Fold(rootBone)).Joint;
         foreach (var part in parts)
         {
             var transform = new M4([.. part.Transform, 0, 0, 0, 1]);
@@ -293,7 +293,7 @@ public static partial class NativePhysics
                 report["export_model_volume_in3"] = MeshOps.Volume(model);
                 report["bounds_model_in"] = new JsonArray(new JsonArray(low.X, low.Y, low.Z), new JsonArray(high.X, high.Y, high.Z));
                 reports.Add(report);
-                prepared.Add((part.Joint, model, normals[prepared.Count]));
+                prepared.Add((rootJoint, model, normals[prepared.Count]));
             }
         }
         var primitives = reports.Count(report => report.Get("source_primitive").Bool());
@@ -321,21 +321,18 @@ public static partial class NativePhysics
             output.Write("end\n");
         }
         var budget = StaticCollision.ConvexPieceBudget(hullCount);
-        List<string> qc =
-        [
-            $"$collisionjoints {QcName(Path.GetFileName(smdPath))}", "{", "    $concaveperjoint", $"    $maxconvexpieces {budget}", "    $automass",
-            $"    $rootbone {QcName(rootBone)}", "    $noselfcollisions", "    $weldposition 0", "    $weldnormal 0.999", "}"
-        ];
+        List<string> qc = [$"$collisionmodel {QcName(Path.GetFileName(smdPath))}", "{"];
+        if (hullCount > 1) qc.Add("    $concave");
+        qc.AddRange([$"    $maxconvexpieces {budget}", "    $automass", "    $weldposition 0", "    $weldnormal 0.999", "}"]);
         var summary = new JsonObject
         {
-            ["mode"] = "kinematic_bone_followers",
+            ["mode"] = "rigid_root_solid",
             ["source"] = physPath.Replace('/', Path.DirectorySeparatorChar),
             ["part_count"] = parts.Count,
             ["hull_count"] = hullCount,
             ["part_bones"] = Strings(parts.Select(part => part.Bone)),
             ["root_bone"] = rootBone,
             ["source_joint_count"] = 0,
-            ["fallback_constraints"] = "compiler_zero_limits_where_physical_parent_survives",
             ["independent_bodies"] = Strings(independent),
             ["constrained_bodies"] = new JsonArray(),
             ["source_parented_bodies"] = Strings(parts.Where(part => ancestors[part.Joint] is not null).Select(part => part.Bone)),
