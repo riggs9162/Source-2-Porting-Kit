@@ -114,7 +114,9 @@ public static partial class SemanticMaterials
 
     /// <summary>Selects documented channels only after verifying builtin neutral or monochrome waveform pixels.</summary>
     /// <remarks>The flat default normal is exported with alpha 128 by some Source 2 Viewer releases and as plain RGB, read as alpha 255, by
-    /// others; both are the same neutral normal. The default metal map is black, a non-metal surface, exactly as a metalness of zero.</remarks>
+    /// others; both are the same neutral normal. The engine's generic.vfx packs its normal map differently, and the viewer unpacks
+    /// that default as a uniform 127 0 128, which is not a normal at all; it is the same builtin flat normal, so it is written as one.
+    /// The default metal map is black, a non-metal surface, exactly as a metalness of zero.</remarks>
     private static JsonObject WriteDefaults(string directory, JsonObject defaults)
     {
         var proof = new JsonObject();
@@ -151,6 +153,11 @@ public static partial class SemanticMaterials
             {
                 channels = "RGB";
                 selected = new ByteImage(size.Height, size.Width, 3, ExtractChannels(pixels, pixelCount, 3));
+            }
+            else if (role == "normal" && basename == "default_normal.tga" && shader == "generic.vfx" && uniformRgb)
+            {
+                channels = "flat";
+                selected = new ByteImage(size.Height, size.Width, 3, [.. Enumerable.Range(0, pixelCount).SelectMany(_ => new byte[] { 127, 127, 255 })]);
             }
             else if (role == "ao" && basename == "default_ao.tga" && NeutralDefaultShaders.Contains(shader) && allWhite)
             {
@@ -438,9 +445,13 @@ public static partial class SemanticMaterials
             Directory.CreateDirectory(temporary);
             try
             {
-                var result = await PackReads.RunAsync(() => context.Processes.RunAsync(new ProcessRequest(vrfExecutable, Command(source, selected, temporary), temporary), line => context.Log(line.Text), context.Token), context.Token);
-                context.Check();
-                if (result.ExitCode != 0) throw new InvalidDataException($"Isolated material export failed ({result.ExitCode}): {selected}");
+                foreach (var pack in archive ? [source, .. VrfExporter.GamePacks(source)] : new[] { source })
+                {
+                    var result = await PackReads.RunAsync(() => context.Processes.RunAsync(new ProcessRequest(vrfExecutable, Command(pack, selected, temporary), temporary), line => context.Log(line.Text), context.Token), context.Token);
+                    context.Check();
+                    if (Directory.EnumerateFiles(temporary, "*.vmat", SearchOption.AllDirectories).Any()) break;
+                    if (result.ExitCode != 0 && !archive) throw new InvalidDataException($"Isolated material export failed ({result.ExitCode}): {selected}");
+                }
                 var proof = WriteDefaults(temporary, defaults);
                 var (_, files) = CacheFiles(temporary, selected, rawHash, archive);
                 var inventory = new JsonObject();

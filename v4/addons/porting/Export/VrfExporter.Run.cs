@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Text.Json.Nodes;
 
 namespace PortingKit.Addons.Porting;
@@ -19,8 +20,14 @@ public static partial class VrfExporter
         var staging = Path.Combine(destination, ".vrf_staging");
         DeleteTree(staging);
         Directory.CreateDirectory(staging);
-        List<string> extraFilters = IsVpk(source) && paths.Count > 0 ? await ResolveReferencesAsync(executable, source, paths, options.Mode, context) : [];
+        var (extraFilters, references) = IsVpk(source) && paths.Count > 0 ? await ResolveReferencesAsync(executable, source, paths, options.Mode, context) : ([], []);
         var code = await RunPassesAsync(BuildCommand(executable, source, staging, options, extraFilters), context);
+        if (code != 0)
+        {
+            context.Log($"VRF exited with code {code}");
+            return code;
+        }
+        if (options.Mode == "models") code = await ExportFromGameAsync(executable, source, staging, references, options, context);
         if (code != 0)
         {
             context.Log($"VRF exited with code {code}");
@@ -53,7 +60,8 @@ public static partial class VrfExporter
     /// <remarks>Models recurse one level: each discovered VMAT is asked for its VTEX files by exact path. Falling back
     /// to parent folders would pull every unrelated texture sharing the VMAT's folder. Materials under the requested
     /// paths are already targets, so only out-of-tree ones are named, which also keeps the command line short.</remarks>
-    private static async Task<List<string>> ResolveReferencesAsync(string executable, string source, IReadOnlyList<string> paths, string mode, PortContext context)
+    /// <returns>The out-of-tree references to add to the filter, and every reference found.</returns>
+    private static async Task<(List<string> Extra, List<string> All)> ResolveReferencesAsync(string executable, string source, IReadOnlyList<string> paths, string mode, PortContext context)
     {
         var prefixes = ExpandVpkFilters(paths);
         var joined = string.Join(',', prefixes);
@@ -79,14 +87,70 @@ public static partial class VrfExporter
         if (references.Count == 0)
         {
             context.Log("No references resolved; falling back to parallel-path filter only.");
-            return [];
+            return ([], []);
         }
         var extra = ReferencesOutsideFilters(references, prefixes);
         context.Log($"Found {references.Count} referenced resource(s); {references.Count - extra.Count} already inside the requested paths");
         if (extra.Count > 0) context.Log($"Adding {extra.Count} out-of-tree reference(s):");
         foreach (var reference in extra) context.Log($"  - {reference}");
-        return extra;
+        return (extra, references);
     }
+
+    /// <summary>Exports the materials a pack's models use but do not contain, from the game the pack belongs to.</summary>
+    /// <remarks>A Workshop add-on for Half-Life: Alyx ships its own models but can reuse the game's materials, such as
+    /// <c>dev/primary_black</c> from <c>core</c>; a game pack can likewise use another of the game's packs. Each pack from
+    /// <see cref="GamePacks"/> is asked in search-path order for the materials still missing, with their textures. The viewer
+    /// exits with 1 when a pack holds none of them, which only means the search goes on.</remarks>
+    private static async Task<int> ExportFromGameAsync(string executable, string source, string staging, List<string> references, VrfExportOptions options, PortContext context)
+    {
+        List<string> Missing() => references.Where(reference => reference.EndsWith(".vmat", StringComparison.OrdinalIgnoreCase) &&
+            !File.Exists(Path.Combine(staging, reference.Replace('/', Path.DirectorySeparatorChar)))).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var missing = Missing();
+        if (missing.Count == 0) return 0;
+        foreach (var pack in GamePacks(source))
+        {
+            context.Log($"{missing.Count} referenced material(s) are not in {Path.GetFileName(source)}; looking in {pack}");
+            var textures = await DumpRerlAsync(executable, pack, string.Join(',', missing), "vmat_c", context);
+            var code = await RunPassesAsync(BuildCommand(executable, pack, staging, options with { Mode = "vmats", VpkFilepaths = missing }, textures), context);
+            var before = missing.Count;
+            missing = Missing();
+            if (code != 0 && missing.Count == before) context.Log($"None of them are in {Path.GetFileName(Path.GetDirectoryName(pack))}");
+            if (missing.Count == 0) return 0;
+        }
+        context.Log($"{missing.Count} referenced material(s) were found in no pack: {string.Join(", ", missing)}");
+        return 0;
+    }
+
+    /// <summary>The packs of the game a pack belongs to, in the search-path order of its <c>gameinfo.gi</c>, without the pack itself.</summary>
+    /// <remarks>A pack inside a game's folder belongs to that game. A Workshop item, under
+    /// <c>steamapps/workshop/content/&lt;app id&gt;</c>, belongs to the installed game with that app id. The game's own
+    /// <c>gameinfo.gi</c> files are read before the engine's <c>core</c> one, so the game's packs come first.</remarks>
+    public static List<string> GamePacks(string source)
+    {
+        var full = Path.GetFullPath(source);
+        var parts = full.Split(Path.DirectorySeparatorChar);
+        var workshop = Array.FindIndex(parts, part => part.Equals("workshop", StringComparison.OrdinalIgnoreCase));
+        string? game = null;
+        if (workshop >= 0 && workshop + 2 < parts.Length && parts[workshop + 1].Equals("content", StringComparison.OrdinalIgnoreCase))
+            game = VpkUrl.SteamInstallFolder(parts[workshop + 2]) is { } install ? Path.Combine(install, "game") : null;
+        else
+            for (var folder = Path.GetDirectoryName(full); folder is not null && game is null; folder = Path.GetDirectoryName(folder))
+                if (Directory.Exists(folder) && Directory.EnumerateFiles(folder, "gameinfo.gi", SearchOption.TopDirectoryOnly).Any()) game = Path.GetDirectoryName(folder);
+        if (game is null || !Directory.Exists(game)) return [];
+        var packs = new List<string>();
+        var gameinfos = Directory.EnumerateDirectories(game).Select(folder => Path.Combine(folder, "gameinfo.gi")).Where(File.Exists)
+            .OrderBy(path => Path.GetFileName(Path.GetDirectoryName(path))!.Equals("core", StringComparison.OrdinalIgnoreCase)).ThenBy(path => path, StringComparer.OrdinalIgnoreCase);
+        foreach (var gameinfo in gameinfos)
+            foreach (Match match in GameSearchPath().Matches(File.ReadAllText(gameinfo)))
+            {
+                var pack = Path.Combine(game, match.Groups[1].Value, "pak01_dir.vpk");
+                if (File.Exists(pack) && !packs.Contains(pack, StringComparer.OrdinalIgnoreCase) && !pack.Equals(full, StringComparison.OrdinalIgnoreCase)) packs.Add(pack);
+            }
+        return packs;
+    }
+
+    [GeneratedRegex(@"^\s*Game\s+""?([A-Za-z0-9_\-]+)""?\s*$", RegexOptions.Multiline | RegexOptions.IgnoreCase)]
+    private static partial Regex GameSearchPath();
 
     /// <summary>Runs an export, spreading a filter list too long for one command line across several passes.</summary>
     /// <remarks>Passes write into the same staging folder and their outputs are per file, so they compose.</remarks>
