@@ -531,7 +531,7 @@ public static class MaterialBuilder
     private static void EncodeNormal(ByteImage pixels, string target, MaterialResult result, MaterialOptions options, PortContext context)
     {
         if (options.NormalStorage == NormalStorage.Half) pixels = Textures.ClampBytes(pixels, Math.Max(SmallestHalvedNormal, Math.Max(pixels.Width, pixels.Height) / 2))!;
-        Encode(pixels, target, result, options, context, options.NormalStorage == NormalStorage.Compressed ? null : VtfFormat.BGRA8888, Textures.FlagNormal, keepSize: true);
+        Encode(pixels, target, result, options, context, options.NormalStorage == NormalStorage.Compressed ? null : VtfFormat.BGRA8888, Textures.FlagNormal);
     }
 
     /// <summary>The size a texture would have had at the tool size, or null when it already does.</summary>
@@ -697,7 +697,7 @@ public static class MaterialBuilder
                     result.ToolTexture = $"{materialPath}/{name}_tool";
                 }
                 if (normal is not null) EncodeNormal(ApplyOutputCap(normal, "normal", options, context), Path.Combine(outputDir, name + "_normal.vtf"), result, options, context);
-                if (phong is not null) Encode(ApplyOutputCap(phong, "phong", options, context), Path.Combine(outputDir, name + "_phong.vtf"), result, options, context, keepSize: true);
+                if (phong is not null) Encode(ApplyOutputCap(phong, "phong", options, context), Path.Combine(outputDir, name + "_phong.vtf"), result, options, context);
                 if (energy is not null)
                 {
                     Encode(ApplyOutputCap(energy.Mask, "selfillum", options, context), Path.Combine(outputDir, name + "_selfillum.vtf"), result, options, context, flags: Textures.FlagSrgb);
@@ -955,7 +955,7 @@ public static class MaterialBuilder
             context.Check();
             Encode(ApplyOutputCap(PbrMaps.BakeArm(maps.Ao, maps.Roughness, maps.Metallic, maps.Heightmap, maps.Height, maps.Width), "color", options, context), Path.Combine(outputDir, name + "_arm.vtf"), result, options, context);
             context.Check();
-            Encode(ApplyOutputCap(PbrMaps.BakeExoNormal(maps.Normal, maps.Height, maps.Width), "normal", options, context), Path.Combine(outputDir, name + "_normal.vtf"), result, options, context, keepSize: true);
+            Encode(ApplyOutputCap(PbrMaps.BakeExoNormal(maps.Normal, maps.Height, maps.Width), "normal", options, context), Path.Combine(outputDir, name + "_normal.vtf"), result, options, context);
             if (hasEmissive)
             {
                 context.Check();
