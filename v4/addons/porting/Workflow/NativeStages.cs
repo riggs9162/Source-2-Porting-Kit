@@ -267,7 +267,7 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
             var cut = target.LastIndexOf('/');
             var materialPath = cut >= 0 ? $"{folder}/{target[..cut]}" : folder;
             var sway = options.FoliageSway && !skyboxVariant ? entry.Sway : null;
-            var unlit = entry.Unlit || entry.Additive && entry.Has("selfillum");
+            var unlit = entry.Unlit || entry.Additive && entry.Has("selfillum") && entry.EnergyField is null;
             var material = new MaterialOptions
             {
                 ClampSize = clamp, EmitNormal = !staticVariant && sway is null && !unlit && options.EmitNormal && entry.Has("normal"), BakeNormalDetail = staticVariant || sway is not null,

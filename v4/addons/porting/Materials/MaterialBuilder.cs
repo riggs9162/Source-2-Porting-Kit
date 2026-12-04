@@ -63,6 +63,9 @@ public sealed class MaterialSource
 
     public double[]? ColorTint { get; init; }
 
+    /// <summary>The animated glow of a <c>vr_energy_field.vfx</c> material, which replaces the generic self-illumination flow.</summary>
+    public EnergyField? EnergyField { get; init; }
+
     /// <summary>Whether a role has any signal at all, a path or a constant.</summary>
     public bool Has(string role) => role switch
     {
@@ -656,6 +659,12 @@ public static class MaterialBuilder
         }
         else context.Log("VTF generation off - writing the VMT only");
         context.Check();
+        var energy = EnergyFlow(source, options) && (selfillum is not null || !compute) ? EnergyFieldBaker.Bake(source.EnergyField!, WorkingCap(source, options)) : null;
+        if (energy is not null)
+        {
+            result.Notes.AddRange(energy.Notes);
+            if (basetexture is not null && source.EnergyField!.Additive) basetexture = AdditiveBase(basetexture, source.EnergyField.BaseAlpha, result);
+        }
         result.Pending = [];
         try
         {
@@ -673,7 +682,13 @@ public static class MaterialBuilder
                 }
                 if (normal is not null) EncodeNormal(ApplyOutputCap(normal, "normal", options, context), Path.Combine(outputDir, name + "_normal.vtf"), result, options, context);
                 if (phong is not null) Encode(ApplyOutputCap(phong, "phong", options, context), Path.Combine(outputDir, name + "_phong.vtf"), result, options, context);
-                if (selfillum is not null)
+                if (energy is not null)
+                {
+                    Encode(ApplyOutputCap(energy.Mask, "selfillum", options, context), Path.Combine(outputDir, name + "_selfillum.vtf"), result, options, context, flags: Textures.FlagSrgb);
+                    Encode(ApplyOutputCap(energy.Flow, "selfillum", options, context), Path.Combine(outputDir, name + "_flow.vtf"), result, options, context, VtfFormat.I8);
+                    Encode(energy.Emission, Path.Combine(outputDir, name + "_waveform.vtf"), result, options, context, VtfFormat.RGBA8888, Textures.FlagSrgb);
+                }
+                else if (selfillum is not null)
                 {
                     Encode(ApplyOutputCap(selfillum, "selfillum", options, context), Path.Combine(outputDir, name + "_selfillum.vtf"), result, options, context, flags: Textures.FlagSrgb);
                     if (HasSelfillumFlow(source, options)) BuildSelfillumFlow(source, outputDir, name, result, options, context);
@@ -682,7 +697,7 @@ public static class MaterialBuilder
             if (options.GenerateVmt)
             {
                 context.Check();
-                var extra = FakeExtraParams(source, options, name, materialPath, compute ? selfillum is not null : source.Has("selfillum"));
+                var extra = FakeExtraParams(source, options, name, materialPath, compute ? selfillum is not null : source.Has("selfillum"), energy);
                 if (tintable && extra.GetValueOrDefault("$selfillum") == "1")
                     result.Notes.Add("$selfillum breaks the $blendtintbybasealpha combo - switch the glow mode to Emissive Blend to keep the prop colourable");
                 result.Vmt = Vmt.FakePbr(name, materialPath, options.Shader, options.Branch, options.Envmap, result.Stats, emitBumpmap && (normal is not null || !compute), emitPhong, emitEnvmap,
@@ -691,7 +706,9 @@ public static class MaterialBuilder
                 result.Notes.AddRange(result.Vmt.Notes);
                 if (source.GlassMaxOpacity is not null)
                     result.Notes.Add("Source 2 glass Fresnel opacity is approximated by its maximum opacity; Source 1 VertexLitGeneric has no matching opacity curve");
-                if (HasSelfillumFlow(source, options))
+                if (energy is not null)
+                    result.Notes.Add("Source 2 energy field glow uses its authored mask, phase, detail phases, both waveforms and tints through the native EmissiveBlend pass");
+                else if (HasSelfillumFlow(source, options))
                     result.Notes.Add("Source 2 self-illumination uses its authored phase, waveform, flow speed and tint through the native EmissiveBlend pass");
                 Wrote(result.Vmt.Write(Path.Combine(outputDir, name + ".vmt")), result, context);
             }
@@ -715,7 +732,8 @@ public static class MaterialBuilder
     /// is vertex-shader only, so it rides on any VertexLitGeneric material; LightmappedGeneric brushes do not have it. Source 2
     /// draws alpha-tested surfaces with alpha to coverage, so their edges stay soft under multisampling; $allowalphatocoverage
     /// does the same in Source 1 when MSAA is on and falls back to the hard cutout when it is off.</remarks>
-    private static OrderedDictionary<string, string> FakeExtraParams(MaterialSource source, MaterialOptions options, string name, string materialPath, bool hasSelfillum)
+    private static OrderedDictionary<string, string> FakeExtraParams(MaterialSource source, MaterialOptions options, string name, string materialPath, bool hasSelfillum,
+        EnergyFieldBake? energy)
     {
         var extra = new OrderedDictionary<string, string>();
         if (options.Decal) extra["$decal"] = "1";
@@ -737,7 +755,18 @@ public static class MaterialBuilder
             foreach (var (key, value) in DetailParams(options, $"{materialPath}/{name}_detail")) extra[key] = value;
         if (UvTransform(options) is { } transform)
             foreach (var key in new[] { "$basetexturetransform", "$bumptransform", "$envmapmasktransform" }) extra[key] = transform;
-        if (hasSelfillum)
+        if (energy is not null)
+        {
+            extra["$EmissiveBlendEnabled"] = "1";
+            extra["$EmissiveBlendStrength"] = "1.000";
+            extra["$EmissiveBlendTexture"] = $"{materialPath}/{name}_waveform";
+            extra["$EmissiveBlendBaseTexture"] = $"{materialPath}/{name}_selfillum";
+            extra["$EmissiveBlendFlowTexture"] = $"{materialPath}/{name}_flow";
+            var tint = Fmt.G(Math.Round(energy.Tint, 4));
+            extra["$EmissiveBlendTint"] = $"[{tint} {tint} {tint}]";
+            extra["$EmissiveBlendScrollVector"] = $"[{Fmt.G(Math.Round(energy.Scroll, 6))} 0]";
+        }
+        else if (hasSelfillum)
         {
             var brightness = (source.SelfillumBrightness ?? 1.0) * (source.SelfillumOverallScale ?? 1.0);
             var glow = options.Shader == "LightmappedGeneric"
@@ -822,6 +851,26 @@ public static class MaterialBuilder
         }
         lines.Add("}");
         return lines;
+    }
+
+    /// <summary>Whether an energy field material goes through its own EmissiveBlend bake.</summary>
+    /// <remarks>Only VertexLitGeneric has the emissive pass, and only the EmissiveBlend glow modes ask for it.</remarks>
+    private static bool EnergyFlow(MaterialSource source, MaterialOptions options) =>
+        options.Shader == "VertexLitGeneric" && options.GlowMode.StartsWith("emissiveblend", StringComparison.Ordinal) && source.EnergyField is not null && source.Selfillum is not null;
+
+    /// <summary>The base colour an additive energy field adds: its colour times g_flBaseAlpha, so an alpha of zero adds nothing.</summary>
+    /// <remarks>Source 2 adds this term unlit, scaled by a Fresnel curve; Source 1 lights it, so a non-zero alpha is an approximation.</remarks>
+    private static ByteImage AdditiveBase(ByteImage basetexture, double baseAlpha, MaterialResult result)
+    {
+        var scale = Math.Clamp(baseAlpha, 0.0, 1.0);
+        if (scale >= 1.0) return basetexture;
+        var output = basetexture.Copy();
+        for (var i = 0; i < output.Data.Length; i += output.Channels)
+            for (var channel = 0; channel < Math.Min(3, output.Channels); channel++) output.Data[i + channel] = (byte)Math.Round(output.Data[i + channel] * scale);
+        result.Notes.Add(scale == 0.0
+            ? "Energy field base colour has no alpha, so the additive surface adds only its glow"
+            : "Energy field base colour is lit in Source 1; Source 2 adds it unlit through a Fresnel curve");
+        return output;
     }
 
     /// <summary>Whether the native emissive pass can sample the authored phase waveform.</summary>

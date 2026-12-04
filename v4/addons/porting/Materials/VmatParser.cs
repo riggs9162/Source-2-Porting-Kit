@@ -94,6 +94,10 @@ public sealed class VmatEntry
     public bool Tintable { get; set; }
     public double? ModelTintAmount { get; init; }
     public double[]? ColorTint { get; init; }
+
+    /// <summary>The animated glow of a <c>vr_energy_field.vfx</c> material, or null for any other shader.</summary>
+    public EnergyField? EnergyField { get; set; }
+
     public string Surfaceprop { get; init; } = "";
     public bool Decal { get; init; }
     public string Layer { get; set; } = "";
@@ -156,7 +160,10 @@ public sealed class VmatEntry
             GlassMaxOpacity = GlassMaxOpacity,
             GlassFresnelExponent = GlassFresnelExponent,
             ModelTintAmount = ModelTintAmount,
-            ColorTint = ColorTint
+            ColorTint = ColorTint,
+            EnergyField = glow && EnergyField is { } field
+                ? field with { Mask = Map("selfillum"), Phase = Map("selfillum_flow_phase"), Pass1 = field.Pass1 with { Waveform = Map("selfillum_flow_waveform") } }
+                : null
         };
     }
 }
@@ -463,7 +470,8 @@ public static partial class VmatParser
             DetailOffset = Pair(vectors, "g_vDetailTexCoordOffset") ?? (0.0, 0.0),
             DetailRotation = Scalar("g_flDetailTexCoordRotation") ?? 0.0,
             DetailBlendFactor = Scalar("g_flDetailBlendFactor") ?? 1.0,
-            Additive = flags.GetValueOrDefault("F_ADDITIVE_BLEND") == "1" || flags.GetValueOrDefault("F_ADDITIVE_BLEND_OVER_ALPHA") == "1",
+            Additive = flags.GetValueOrDefault("F_ADDITIVE_BLEND") == "1" || flags.GetValueOrDefault("F_ADDITIVE_BLEND_OVER_ALPHA") == "1"
+                || shader == EnergyField.Shader && flags.GetValueOrDefault("F_TRANSLUCENT") == "3",
             Sway = int.TryParse(flags.GetValueOrDefault("F_FOLIAGE_ANIMATION"), CultureInfo.InvariantCulture, out var foliageMode) ? FoliageSway.From(foliageMode, Scalar) : null,
             RoughnessConstant = Scalar("g_flRoughness"),
             MetallicConstant = Scalar("g_flMetalness"),
@@ -538,6 +546,16 @@ public static partial class VmatParser
         }
         var dynamicBody = DynamicBlock().Match(text) is { Success: true } block ? block.Groups["body"].Value : "";
         foreach (Match match in AuthoredPattern().Matches(dynamicBody)) entry.Dynamic.Add(match.Groups["key"].Value);
+        if (shader == EnergyField.Shader)
+        {
+            string? Extra(string key) => rawKeys.TryGetValue(key, out var raw) ? Resolve(raw, path, textureRoot, entry.Warnings) : null;
+            var field = EnergyField.From(flags.GetValueOrDefault, Scalar, key => Pair(vectors, key), Vec3, entry.Dynamic);
+            entry.EnergyField = field with
+            {
+                Detail01 = Extra("TextureSelfIllumFlowPhaseDetail01"), Detail02 = Extra("TextureSelfIllumFlowPhaseDetail02"),
+                Pass2 = field.Pass2 with { Waveform = Extra("TextureSelfIllumFlowWaveformPass2") }
+            };
+        }
         var staticText = dynamicBody.Length > 0 ? text.Replace(dynamicBody, "") : text;
         foreach (Match match in AuthoredPattern().Matches(staticText)) entry.Authored.TryAdd(match.Groups["key"].Value, match.Groups["value"].Value);
         DeriveIntent(entry, flags);
