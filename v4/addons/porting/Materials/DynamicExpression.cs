@@ -31,6 +31,8 @@ public sealed class DynamicExpression
     private DynamicExpression(Node root) => this.root = root;
 
     /// <summary>Parses one expression, or returns null when it uses anything outside the supported subset.</summary>
+    /// <remarks>The expression is evaluated once, so a call with the wrong number of arguments or mismatched vector sizes is
+    /// refused here rather than failing the port later.</remarks>
     public static DynamicExpression? TryParse(string text)
     {
         var body = text.Trim();
@@ -40,7 +42,10 @@ public sealed class DynamicExpression
         {
             var parser = new Parser(body);
             var node = parser.Expression();
-            return parser.AtEnd ? new DynamicExpression(node) : null;
+            if (!parser.AtEnd) return null;
+            var expression = new DynamicExpression(node);
+            expression.Evaluate(0.0, new Random(0));
+            return expression;
         }
         catch (FormatException)
         {

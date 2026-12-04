@@ -307,8 +307,14 @@ public static class EnergyFieldBaker
                 var value = expression.Evaluate((step + 0.5) * Span / Steps, random)[0];
                 sum += exponent ? Math.Pow(2.0, value) : value;
             }
+            var mean = exponent ? Math.Log2(sum / Steps) : sum / Steps;
+            if (!double.IsFinite(mean))
+            {
+                failed.Add(key);
+                return authored;
+            }
             applied.Add(key);
-            return exponent ? Math.Log2(sum / Steps) : sum / Steps;
+            return mean;
         }
         EnergyFieldPass Pass(EnergyFieldPass pass, string suffix) => pass with
         {
@@ -378,7 +384,8 @@ public static class EnergyFieldBaker
             var after = Coordinates(time + MotionDelta, step);
             for (var index = 0; index < before.Length; index++) total += Math.Abs(after[index] - before[index]) / MotionDelta;
         }
-        return (total / (MotionSteps * pixels.Count), true);
+        var rate = total / (MotionSteps * pixels.Count);
+        return double.IsFinite(rate) ? (rate, true) : (0.0, false);
     }
 
     /// <summary>Quantises to 8 bits by rounding, so a stored waveform coordinate carries no half-step bias.</summary>

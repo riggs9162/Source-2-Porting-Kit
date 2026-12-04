@@ -749,7 +749,7 @@ public static class MaterialBuilder
         if (options.HalfLambert && options.Shader == "VertexLitGeneric") extra["$halflambert"] = "1";
         if (options.Sway is not null && options.Shader == "VertexLitGeneric")
             foreach (var (key, value) in options.Sway.Parameters()) extra[key] = value;
-        if (options.Additive) extra["$additive"] = "1";
+        if (options.Additive || energy is not null && source.EnergyField!.Additive) extra["$additive"] = "1";
         if (options.Shader == "UnlitGeneric") extra["$model"] = "1";
         if (DetailWanted(source, options))
             foreach (var (key, value) in DetailParams(options, $"{materialPath}/{name}_detail")) extra[key] = value;
