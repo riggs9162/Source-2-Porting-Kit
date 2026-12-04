@@ -150,6 +150,11 @@ public sealed class MaterialOptions
     /// <summary>Also writes the colour at <see cref="ToolSize"/> as <c>_tool.vtf</c>, for a blend whose shader cannot take a texture transform.</summary>
     public bool WriteToolCopy { get; set; }
 
+    /// <summary>The hotspot sheet to write beside a brush material as <c>&lt;name&gt;.rect</c>, linked by <c>%rectanglemap</c>.</summary>
+    /// <remarks>It is converted at <see cref="MaterialResult.MappingWidth"/> by <see cref="MaterialResult.MappingHeight"/>. Decals and
+    /// model shaders never get one, since only brush faces are fitted to hotspots.</remarks>
+    public HotspotSheet? Hotspot { get; set; }
+
     /// <summary>How the normal map is stored.</summary>
     /// <remarks>DXT gives each 4x4 block two 5:6:5 colours, so a nearly flat normal moves in coarse steps, and a reflection turns twice as
     /// far as the normal that drives it. On a smooth tile the cubemap therefore jumps at every block edge and breaks into hard squares,
@@ -250,6 +255,16 @@ public sealed class MaterialResult(string name, string materialPath, string outp
 
     /// <summary>The material path of the colour copy at the Hammer size, when one was written.</summary>
     public string? ToolTexture { get; set; }
+
+    /// <summary>The texture size Hammer, vbsp and hotspot rectangles measure this material in: the Hammer size when
+    /// $basetexturetransform repeats a larger colour, otherwise the colour's own size.</summary>
+    public int MappingWidth { get; set; }
+
+    /// <summary>See <see cref="MappingWidth"/>.</summary>
+    public int MappingHeight { get; set; }
+
+    /// <summary>The Hammer++ sheet written beside the VMT, when one was.</summary>
+    public string? RectangleFile { get; set; }
 
     /// <summary>Outputs deliberately skipped, with the reason shown in the log.</summary>
     public List<(string Name, string Reason)> Dropped { get; } = [];
@@ -492,6 +507,16 @@ public static class MaterialBuilder
         else context.Log($"  wrote {Path.GetFileName(target)}");
     }
 
+    /// <summary>Writes a hotspot sheet as a Hammer++ <c>.rect</c> in pixels of the size faces are fitted to, and notes what it could not keep.</summary>
+    internal static string WriteHotspot(HotspotSheet sheet, string target, int width, int height, MaterialResult result, PortContext context)
+    {
+        Fmt.WriteText(target, sheet.Hammer(width, height));
+        Wrote(target, result, context);
+        result.Notes.Add($"Hotspot sheet {sheet.Reference} written as {Path.GetFileName(target)} at {width}x{height}, {sheet.Count} rectangles");
+        result.Notes.AddRange(sheet.Notes);
+        return target;
+    }
+
     /// <summary>Waits for every background write and logs each file in the order it was started, then rethrows the first failure.</summary>
     /// <remarks>A material's textures are independent of each other, so they encode side by side; the files are identical to writing them one at a time.</remarks>
     private static void FinishWrites(MaterialResult result, PortContext context)
@@ -597,6 +622,8 @@ public static class MaterialBuilder
         var bakeDetail = false;
         var toolDimensions = ToolDimensions(source, options, maps.Width, maps.Height);
         (double Across, double Down)? mappingScale = toolDimensions is var (mappingHeight, mappingWidth) ? (maps.Width / (double)mappingWidth, maps.Height / (double)mappingHeight) : null;
+        (result.MappingHeight, result.MappingWidth) = toolDimensions ?? (maps.Height, maps.Width);
+        var hotspot = options.Shader == "LightmappedGeneric" && !options.Decal ? options.Hotspot : null;
         if (options.BakeNormalDetail)
         {
             string detailNote;
@@ -716,10 +743,16 @@ public static class MaterialBuilder
                     if (HasSelfillumFlow(source, options)) BuildSelfillumFlow(source, outputDir, name, result, options, context);
                 }
             }
+            if (hotspot is not null)
+            {
+                Directory.CreateDirectory(outputDir);
+                result.RectangleFile = WriteHotspot(hotspot, Path.Combine(outputDir, name + ".rect"), result.MappingWidth, result.MappingHeight, result, context);
+            }
             if (options.GenerateVmt)
             {
                 context.Check();
                 var extra = FakeExtraParams(source, options, name, materialPath, compute ? selfillum is not null : source.Has("selfillum"), energy);
+                if (hotspot is not null) extra["%rectanglemap"] = $"{materialPath}/{name}";
                 if (tintable && extra.GetValueOrDefault("$selfillum") == "1")
                     result.Notes.Add("$selfillum breaks the $blendtintbybasealpha combo - switch the glow mode to Emissive Blend to keep the prop colourable");
                 result.Vmt = Vmt.FakePbr(name, materialPath, options.Shader, options.Branch, options.Envmap, result.Stats, emitBumpmap && (normal is not null || !compute), emitPhong, emitEnvmap,

@@ -34,7 +34,7 @@ public static partial class Vmt
     /// <summary>Parameters grouped into the comment sections a generated VMT is written in.</summary>
     private static readonly (string Title, string[] Keys)[] Sections =
     [
-        ("Textures", ["$basetexture", "$basetexture2", "$blendmodulatetexture", "%tooltexture", "$detail", "$detailscale", "$detailblendmode", "$detailblendfactor", "$bumpmap", "$bumpmap2", "$phongexponenttexture", "$texture1", "$texture2", "$texture3"]),
+        ("Textures", ["$basetexture", "%rectanglemap", "$basetexture2", "$blendmodulatetexture", "%tooltexture", "$detail", "$detailscale", "$detailblendmode", "$detailblendfactor", "$bumpmap", "$bumpmap2", "$phongexponenttexture", "$texture1", "$texture2", "$texture3"]),
         ("Hammer size", ["$basetexturetransform", "$bumptransform", "$envmapmasktransform", "$decalscale"]),
         ("Shader", ["$emissionscale", "$blendemissionbycolor", "$parallaxscale", "$alphablend", "$cull"]),
         ("Phong", ["$phong", "$phongboost", "$phongexponentfactor", "$phongtint", "$phongalbedotint", "$phongalbedoboost", "$phongfresnelranges"]),
@@ -226,10 +226,11 @@ public static partial class Vmt
     /// left in that register.</para>
     /// </remarks>
     public static VmtResult Blend(string materialName, string materialPath, string baseTexture, string baseTexture2, string? mask, string? bumpmap, string? bumpmap2,
-        string? envmap, bool firstReflects, bool secondReflects, string surfaceprop, IEnumerable<string> notes)
+        string? envmap, bool firstReflects, bool secondReflects, string surfaceprop, IEnumerable<string> notes, string? rectangleMap = null)
     {
         const string Shader = "WorldVertexTransition";
         var parameters = new OrderedDictionary<string, string> { ["$basetexture"] = baseTexture, ["$basetexture2"] = baseTexture2 };
+        if (rectangleMap is not null) parameters["%rectanglemap"] = rectangleMap;
         if (mask is not null) parameters["$blendmodulatetexture"] = mask;
         if (bumpmap is not null && bumpmap2 is not null)
         {

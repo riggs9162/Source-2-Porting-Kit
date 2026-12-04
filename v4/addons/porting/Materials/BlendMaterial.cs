@@ -38,11 +38,16 @@ public static class BlendMaterial
 
     /// <summary>Writes the mask and the material that blends two built layers.</summary>
     /// <param name="repeated">The second layer repeated for this blend, or null when <paramref name="second"/> already tiles with the first.</param>
-    public static MaterialResult Build(VmatBlend blend, MaterialResult first, MaterialResult second, MaterialResult? repeated, int clamp, string surfaceprop, PortContext context)
+    /// <param name="hotspot">The first layer's hotspot sheet. Its $basetexture is the first layer's colour or its Hammer-size copy, so the
+    /// blend is measured exactly as the first layer is.</param>
+    public static MaterialResult Build(VmatBlend blend, MaterialResult first, MaterialResult second, MaterialResult? repeated, int clamp, string surfaceprop, PortContext context,
+        HotspotSheet? hotspot = null)
     {
         var name = first.Name + "_blend";
         var path = first.MaterialPath;
-        var result = new MaterialResult(name, path, first.OutputDir);
+        var result = new MaterialResult(name, path, first.OutputDir) { MappingWidth = first.MappingWidth, MappingHeight = first.MappingHeight };
+        if (hotspot is not null && first.MappingWidth > 0)
+            result.RectangleFile = MaterialBuilder.WriteHotspot(hotspot, Path.Combine(first.OutputDir, name + ".rect"), first.MappingWidth, first.MappingHeight, result, context);
         var layer = repeated ?? second;
         var notes = new List<string>(blend.Notes);
         var mask = WriteMask(blend, layer, clamp, result, notes, context);
@@ -57,7 +62,8 @@ public static class BlendMaterial
         if (first.ToolTexture is not { } tool) tool = $"{path}/{first.Name}_color";
         else notes.Add("The first layer's colour is capped at the Hammer size on this blend, because a blend cannot layer a full-size texture over a small one");
         var envmap = firstParams.GetValueOrDefault("$envmap") ?? secondParams.GetValueOrDefault("$envmap");
-        result.Vmt = Vmt.Blend(name, path, tool, $"{path}/{layer.Name}_color", mask, bumpmap, bumpmap2, envmap, firstBump && firstParams.ContainsKey("$envmap"), secondBump && secondParams.ContainsKey("$envmap"), surfaceprop, notes);
+        result.Vmt = Vmt.Blend(name, path, tool, $"{path}/{layer.Name}_color", mask, bumpmap, bumpmap2, envmap, firstBump && firstParams.ContainsKey("$envmap"), secondBump && secondParams.ContainsKey("$envmap"), surfaceprop, notes,
+            result.RectangleFile is null ? null : $"{path}/{name}");
         result.Notes.AddRange(result.Vmt.Notes);
         result.Written.Add(result.Vmt.Write(Path.Combine(first.OutputDir, name + ".vmt")));
         context.Log($"  wrote {name}.vmt");
