@@ -547,6 +547,16 @@ public static class MaterialBuilder
         return toolWidth == width && toolHeight == height ? null : (toolHeight, toolWidth);
     }
 
+    /// <summary>The colour's alpha as its own opacity map, so g_flOpacityScale can scale a material that has no separate one.</summary>
+    /// <remarks>Source 2 takes a translucent surface's opacity from the colour alpha when no opacity texture is authored, then
+    /// multiplies it by g_flOpacityScale; a tinted screen glass authored as a solid colour is 0.4 opaque, not solid.</remarks>
+    private static FloatImage ColourAlpha(FloatImage color)
+    {
+        var alpha = new FloatImage(color.Height, color.Width, 1);
+        for (var i = 0; i < alpha.Data.Length; i++) alpha.Data[i] = color.Channels >= 4 ? color.Data[i * color.Channels + 3] : 1f;
+        return alpha;
+    }
+
     private static MaterialResult BuildFake(MaterialSource source, string outputDir, string name, string materialPath, MaterialOptions options, PortContext context)
     {
         var result = new MaterialResult(name, materialPath, outputDir);
@@ -562,10 +572,12 @@ public static class MaterialBuilder
         result.Height = maps.Height;
         context.Log($"Working resolution {maps.Width}x{maps.Height}");
         result.Stats = PbrMaps.Specular(PbrMaps.Stats(maps.Roughness, maps.Metallic, maps.Height, maps.Width), maps.Color, maps.Ao, maps.Roughness, maps.Metallic, options.PhongStrength);
-        if (source.OpacityScale is { } opacityScale && opacityScale != 1.0 && maps.Translucency is { } opacity)
+        if (source.OpacityScale is { } opacityScale && opacityScale != 1.0 && options.Translucent && maps.Translucency is null)
+            maps = maps with { Translucency = ColourAlpha(maps.Color) };
+        if (source.OpacityScale is { } scale && scale != 1.0 && maps.Translucency is { } opacity)
         {
-            for (var i = 0; i < opacity.Data.Length; i++) opacity.Data[i] = Math.Clamp(opacity.Data[i] * (float)opacityScale, 0f, 1f);
-            context.Log($"  opacity scaled by {Fmt.G(opacityScale)}");
+            for (var i = 0; i < opacity.Data.Length; i++) opacity.Data[i] = Math.Clamp(opacity.Data[i] * (float)scale, 0f, 1f);
+            context.Log($"  opacity scaled by {Fmt.G(scale)}");
         }
         if (source.SelfillumAlbedoFactor is > 0.0 && maps.Selfillum is { } glowMask)
             maps = maps with { Selfillum = PbrMaps.TintGlowByAlbedo(glowMask, maps.Color, source.SelfillumAlbedoFactor.Value) };
