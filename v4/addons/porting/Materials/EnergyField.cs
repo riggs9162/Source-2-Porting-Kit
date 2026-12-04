@@ -54,14 +54,14 @@ public sealed record EnergyField
     public required EnergyFieldPass Pass1 { get; init; }
     public required EnergyFieldPass Pass2 { get; init; }
 
-    /// <summary>Parameters a DynamicParams expression replaces at run time, so the authored value is only the tools preview.</summary>
-    public IReadOnlyCollection<string> Dynamic { get; init; } = [];
+    /// <summary>The DynamicParams expressions that replace parameters at run time, so their authored values are only the tools preview.</summary>
+    public IReadOnlyDictionary<string, string> Expressions { get; init; } = new Dictionary<string, string>();
 
     public bool Additive => TranslucentMode == 3;
 
     /// <summary>Reads the shader's parameters with the defaults its feature file declares.</summary>
     public static EnergyField From(Func<string, string?> flag, Func<string, double?> scalar, Func<string, (double U, double V)?> pair, Func<string, double[]?> vec3,
-        IReadOnlyCollection<string> dynamic)
+        IReadOnlyDictionary<string, string> expressions)
     {
         EnergyFieldPass Pass(string suffix) => new(null, scalar("g_flSelfIllumBrightness" + suffix) ?? 0.0, scalar("g_flSelfIllumOverallScale" + suffix) ?? 1.0,
             vec3("g_vSelfIllumTint" + suffix) ?? [1.0, 1.0, 1.0], scalar("g_flSelfIllumFlowAmount" + suffix) ?? 0.0, scalar("g_flSelfIllumFlowFrequency" + suffix) ?? 1.0,
@@ -87,7 +87,7 @@ public sealed record EnergyField
             DissolveEdgeIntensity = scalar("g_flDissolveEdgeIntensity") ?? 0.0,
             Pass1 = Pass(""),
             Pass2 = Pass("Pass2"),
-            Dynamic = dynamic
+            Expressions = expressions
         };
     }
 }
@@ -185,6 +185,7 @@ public static class EnergyFieldBaker
     public static EnergyFieldBake Bake(EnergyField field, int clamp)
     {
         var notes = new List<string>();
+        field = AtRuntime(field, notes);
         var mask = Load(field.Mask, clamp, false) ?? throw new MaterialError("The energy field has no glow mask");
         var phase = Load(field.Phase, clamp, false);
         var detail01 = Load(field.Detail01, clamp, false);
@@ -265,8 +266,119 @@ public static class EnergyFieldBaker
             }
         SrgbRgb(maskOut);
         SrgbRgb(emission);
-        var scroll = field.CustomFlowTimer ? 0.0 : pass.Speed / cycles;
+        var rate = pass.Speed;
+        if (rate == 0.0 && !field.CustomFlowTimer && DetailRate(field, primary == 0 ? "" : "Pass2", frequency, mask, detail01, detail02) is var (measured, moving) && moving)
+        {
+            rate = measured;
+            notes.Add($"Energy field detail phases sway back and forth in Source 2; the port scrolls the waveform at their average rate, {Fmt.G(Math.Round(rate, 4))} cycles per second");
+        }
+        var scroll = field.CustomFlowTimer ? 0.0 : rate / cycles;
         return new EnergyFieldBake(Rounded(maskOut), Rounded(flow), Rounded(emission), tint, scroll, notes);
+    }
+
+    private const double Span = 120.0;
+    private const int Steps = 4096;
+    private const int MotionSteps = 256;
+    private const int MotionGrid = 96;
+    private const double MotionDelta = 1.0 / 120.0;
+
+    private static DynamicExpression? Expression(EnergyField field, string key) =>
+        field.Expressions.TryGetValue(key, out var text) ? DynamicExpression.TryParse(text) : null;
+
+    /// <summary>Replaces each scalar a DynamicParams expression drives with its average over two minutes of play.</summary>
+    /// <remarks>Brightness and frequency are exponents, so their powers of two are averaged, which is what the glow averages to.
+    /// An expression the reader cannot follow keeps the authored value, and the report says so.</remarks>
+    private static EnergyField AtRuntime(EnergyField field, List<string> notes)
+    {
+        var applied = new List<string>();
+        var failed = new List<string>();
+        double Mean(string key, double authored, bool exponent = false)
+        {
+            if (!field.Expressions.ContainsKey(key)) return authored;
+            if (Expression(field, key) is not { } expression)
+            {
+                failed.Add(key);
+                return authored;
+            }
+            var random = new Random(1);
+            var sum = 0.0;
+            for (var step = 0; step < Steps; step++)
+            {
+                var value = expression.Evaluate((step + 0.5) * Span / Steps, random)[0];
+                sum += exponent ? Math.Pow(2.0, value) : value;
+            }
+            applied.Add(key);
+            return exponent ? Math.Log2(sum / Steps) : sum / Steps;
+        }
+        EnergyFieldPass Pass(EnergyFieldPass pass, string suffix) => pass with
+        {
+            Brightness = Mean("g_flSelfIllumBrightness" + suffix, pass.Brightness, true),
+            OverallScale = Mean("g_flSelfIllumOverallScale" + suffix, pass.OverallScale),
+            Amount = Mean("g_flSelfIllumFlowAmount" + suffix, pass.Amount),
+            Frequency = Mean("g_flSelfIllumFlowFrequency" + suffix, pass.Frequency, true),
+            Speed = Mean("g_flSelfIllumFlowSpeed" + suffix, pass.Speed),
+            DetailStrength = Mean("g_flSelfIllumFlowPhaseDetailStrength" + suffix, pass.DetailStrength)
+        };
+        var result = field with
+        {
+            Pass1 = Pass(field.Pass1, ""), Pass2 = Pass(field.Pass2, "Pass2"),
+            Detail01Strength = Mean("g_flSelfIllumFlowPhaseDetail01Strength", field.Detail01Strength),
+            Detail02Strength = Mean("g_flSelfIllumFlowPhaseDetail02Strength", field.Detail02Strength),
+            BaseAlpha = Mean("g_flBaseAlpha", field.BaseAlpha)
+        };
+        if (applied.Count > 0) notes.Add($"Energy field {string.Join(", ", applied)} follow their DynamicParams expressions, averaged over time");
+        if (failed.Count > 0) notes.Add($"Energy field {string.Join(", ", failed)} keep their authored values; their DynamicParams expressions use something the port cannot evaluate");
+        return result;
+    }
+
+    /// <summary>How fast the waveform coordinate moves on average when DynamicParams animate the detail phases, in cycles per second.</summary>
+    /// <remarks>Alyx's screens leave the flow speed at zero and slide the two detail phases back and forth instead. Source 1 can
+    /// only scroll the waveform at a constant rate, so the port measures the mean absolute rate of change of each glowing pixel's
+    /// coordinate over two minutes and scrolls at that.</remarks>
+    private static (double Rate, bool Moving) DetailRate(EnergyField field, string suffix, double frequency, FloatImage mask, FloatImage? detail01, FloatImage? detail02)
+    {
+        var offset01 = Expression(field, "g_vSelfIllumFlowPhaseDetail01UVOffset");
+        var offset02 = Expression(field, "g_vSelfIllumFlowPhaseDetail02UVOffset");
+        var strength01 = Expression(field, "g_flSelfIllumFlowPhaseDetail01Strength");
+        var strength02 = Expression(field, "g_flSelfIllumFlowPhaseDetail02Strength");
+        var strength = Expression(field, "g_flSelfIllumFlowPhaseDetailStrength" + suffix);
+        if (offset01 is null && offset02 is null && strength01 is null && strength02 is null && strength is null) return (0.0, false);
+        var pixels = new List<(double U, double V)>();
+        for (var row = 0; row < MotionGrid; row++)
+            for (var column = 0; column < MotionGrid; column++)
+            {
+                var (u, v) = ((column + 0.5) / MotionGrid, (row + 0.5) / MotionGrid);
+                if (Sample(mask, u * field.MaskScale.U + field.MaskOffset.U, v * field.MaskScale.V + field.MaskOffset.V) > 0.0) pixels.Add((u, v));
+            }
+        if (pixels.Count == 0) return (0.0, false);
+        (double U, double V) Offset(DynamicExpression? expression, (double U, double V) authored, double time, Random random) =>
+            expression?.Evaluate(time, random) is { Length: >= 2 } value ? (value[0], value[1]) : authored;
+        double Scalar(DynamicExpression? expression, double authored, double time, Random random) =>
+            expression?.Evaluate(time, random) is [var value, ..] ? value : authored;
+        double[] Coordinates(double time, int seed)
+        {
+            var random = new Random(seed);
+            var o1 = Offset(offset01, field.Detail01Offset, time, random);
+            var o2 = Offset(offset02, field.Detail02Offset, time, random);
+            var s1 = Scalar(strength01, field.Detail01Strength, time, random);
+            var s2 = Scalar(strength02, field.Detail02Strength, time, random);
+            var weight = Scalar(strength, suffix.Length == 0 ? field.Pass1.DetailStrength : field.Pass2.DetailStrength, time, random);
+            return [.. pixels.Select(pixel =>
+            {
+                var b = detail01 is null ? 1.0 : Sample(detail01, pixel.U * field.Detail01Scale.U + o1.U, pixel.V * field.Detail01Scale.V + o1.V);
+                var a = detail02 is null ? 1.0 : Sample(detail02, pixel.U * field.Detail02Scale.U + o2.U, pixel.V * field.Detail02Scale.V + o2.V);
+                return frequency * weight * ((b - 0.5) * s1 + (a - 0.5) * s2);
+            })];
+        }
+        var total = 0.0;
+        for (var step = 0; step < MotionSteps; step++)
+        {
+            var time = (step + 0.5) * Span / MotionSteps;
+            var before = Coordinates(time, step);
+            var after = Coordinates(time + MotionDelta, step);
+            for (var index = 0; index < before.Length; index++) total += Math.Abs(after[index] - before[index]) / MotionDelta;
+        }
+        return (total / (MotionSteps * pixels.Count), true);
     }
 
     /// <summary>Quantises to 8 bits by rounding, so a stored waveform coordinate carries no half-step bias.</summary>

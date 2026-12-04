@@ -549,7 +549,9 @@ public static partial class VmatParser
         if (shader == EnergyField.Shader)
         {
             string? Extra(string key) => rawKeys.TryGetValue(key, out var raw) ? Resolve(raw, path, textureRoot, entry.Warnings) : null;
-            var field = EnergyField.From(flags.GetValueOrDefault, Scalar, key => Pair(vectors, key), Vec3, entry.Dynamic);
+            var expressions = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (Match match in AuthoredPattern().Matches(dynamicBody)) expressions[match.Groups["key"].Value] = match.Groups["value"].Value;
+            var field = EnergyField.From(flags.GetValueOrDefault, Scalar, key => Pair(vectors, key), Vec3, expressions);
             entry.EnergyField = field with
             {
                 Detail01 = Extra("TextureSelfIllumFlowPhaseDetail01"), Detail02 = Extra("TextureSelfIllumFlowPhaseDetail02"),
