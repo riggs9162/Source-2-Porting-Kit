@@ -152,6 +152,6 @@ public static partial class ParticleAssets
         var height = Pow2(image.Height, maxSize);
         var sized = image.Width == width && image.Height == height ? image : Resampler.Resize(image, width, height, Resampler.Filter.Lanczos);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        Textures.EncodeVtf(sized, path);
+        Vtf.Create(sized.Data, width, height, VtfFormat.DXT5, Vtf.FlagEightBitAlpha, true).Save(path);
     }
 }
