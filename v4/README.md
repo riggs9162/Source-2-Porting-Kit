@@ -222,6 +222,16 @@ scale and shifts in Hammer's 3D view and in the game. `$bumptransform` and
 the smaller size, because Hammer++ fits faces before the transform repeats them.
 Decals are sized by their texture, so they get a smaller `$decalscale` instead.
 
+A material whose `.vmat` names a hotspot sheet (`SubrectDefinition` under
+`ToolAttributes`) also gets `<name>.rect` beside its VMT, linked with `%rectanglemap`,
+in Hammer++ pixels of the size its faces are fitted to: the Hammer and compile size
+when one is set, otherwise the colour texture's size. Game packs leave `.rect` files
+out, so the sheet is read from the Workshop Tools content tree, `content\<mod>` beside
+the `game\<mod>` folder the material came from. A workshop pack has no such tree; its
+materials port without a sheet and the report says so. Every blend layer sampled at the
+first layer's scale, and the `_blend` material, get the same sheet. Hammer++ has no
+tiling or inset, so those are reported rather than written.
+
 ## Build materials from loose textures
 
 Open **Materials > Texture set port** for textures that have no `.vmat` any more,

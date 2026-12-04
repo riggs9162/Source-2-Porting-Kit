@@ -10,6 +10,7 @@ namespace PortingKit.Addons.Porting;
 /// emission texture carried by the unlit additive detail pass so it never takes the opacity alpha. Every resource exports into its own
 /// folder, because decoded maps from different materials otherwise collide under shared filenames.</para>
 /// <para>A material painted between two layers also gets a <c>_blend</c> material that shows both on a displacement. See <see cref="BlendMaterial"/>.</para>
+/// <para>A material that names a hotspot sheet gets it as a Hammer++ <c>.rect</c> beside each of its VMTs. See <see cref="HotspotSheet"/>.</para>
 /// <para>Model materials are not ported here. The Model port builds them with its models, because their shader, Phong and folder
 /// depend on how the model is compiled.</para>
 /// </remarks>
@@ -24,14 +25,15 @@ public sealed class MaterialPortTool : ITool
             new("output", "Output folder", ParameterKind.Directory, Required: true, Description: "Receives the materials tree."),
             new("namespace", "Namespace", ParameterKind.Text, "ports", Description: "Folder inside materials, for example my_addon/props."),
             new("resolution", "Maximum resolution", ParameterKind.Choice, "original", Choices: TextureSize.Choices),
-            new("tool_size", "Hammer and compile size", ParameterKind.Choice, "off", Description: "Set this to the resolution your maps were built with. The full texture is repeated to fit that size in Hammer and in game, so every brush face keeps its scale and shifts. Draw hotspot rectangles at that size.", Choices: ["off", "512", "1024", "2048", "4096"]),
+            new("tool_size", "Hammer and compile size", ParameterKind.Choice, "off", Description: "Set this to the resolution your maps were built with. The full texture is repeated to fit that size in Hammer and in game, so every brush face keeps its scale and shifts. Hotspot rectangles are measured at that size, and ported hotspot sheets are written at it.", Choices: ["off", "512", "1024", "2048", "4096"]),
             new("brush_normals", "Brush normal maps", ParameterKind.Choice, "half", Description: "Compression breaks reflections on smooth surfaces into square blocks. Half stays uncompressed at half size, which takes the same space as compressed at full size. Full is four times that. Compressed brings the blocks back.", Choices: ["half", "full", "compressed"]),
             new("vrf", "Source2Viewer-CLI", ParameterKind.File, Description: "Leave empty to use the tools.vrf setting, then PATH.")
         ]);
 
     private sealed record Input(string Source, string? Vpk, string? Resource, string? Path);
 
-    private sealed record Prepared(string Vmat, string Resource, string Root, string TextureRoot, string? Archive, string? RawRoot);
+    /// <param name="Origin">The pack or loose file the material was read from, which locates its content tree.</param>
+    private sealed record Prepared(string Vmat, string Resource, string Root, string TextureRoot, string? Archive, string? RawRoot, string Origin);
 
     private sealed class Run(ToolContext tool, PortContext port, string output, string space, int clamp, int toolSize, NormalStorage normalStorage, string? explicitVrf)
     {
@@ -227,7 +229,7 @@ public sealed class MaterialPortTool : ITool
         var relative = Path.GetRelativePath(root, vmat).Replace('\\', '/');
         var underMaterials = Path.GetFileName(root).Equals("materials", StringComparison.OrdinalIgnoreCase);
         var textureRoot = underMaterials ? Path.GetDirectoryName(root)! : root;
-        return new(vmat, underMaterials ? "materials/" + relative : relative, root, textureRoot, null, null);
+        return new(vmat, underMaterials ? "materials/" + relative : relative, root, textureRoot, null, null, vmat);
     }
 
     private static async Task Viewer(IReadOnlyList<string> arguments, string workingDirectory, Run run, Action<string>? observe = null)
@@ -252,7 +254,7 @@ public sealed class MaterialPortTool : ITool
         if (found.Length != 1) throw new InvalidDataException($"VRF selected unexpected materials: [{string.Join(", ", found)}]");
         await ResolveDefaults(vpk, folder, found[0], run);
         var materials = Path.Combine(folder, "materials");
-        return new(found[0], resource, Directory.Exists(materials) ? materials : folder, folder, vpk, folder);
+        return new(found[0], resource, Directory.Exists(materials) ? materials : folder, folder, vpk, folder, vpk);
     }
 
     /// <summary>Exports a compiled material from a folder laid out like a game, so the viewer can find its compiled textures.</summary>
@@ -286,7 +288,7 @@ public sealed class MaterialPortTool : ITool
         var found = Directory.GetFiles(folder, "*.vmat", SearchOption.AllDirectories);
         if (found.Length != 1) throw new InvalidDataException($"VRF selected unexpected materials: [{string.Join(", ", found)}]");
         var materials = Path.Combine(folder, "materials");
-        return new(found[0], Path.GetRelativePath(game, file).Replace('\\', '/'), Directory.Exists(materials) ? materials : Path.GetDirectoryName(found[0])!, folder, null, folder);
+        return new(found[0], Path.GetRelativePath(game, file).Replace('\\', '/'), Directory.Exists(materials) ? materials : Path.GetDirectoryName(found[0])!, folder, null, folder, file);
     }
 
     /// <summary>Recovers only exact compiled builtin identities and their verified neutral channels.</summary>
@@ -376,6 +378,7 @@ public sealed class MaterialPortTool : ITool
         var written = 0;
         var failed = false;
         var blends = BlendMaterial.Supports(entries);
+        var (sheet, hotspot) = Hotspot(prepared, run);
         foreach (var entry in entries)
         {
             run.Port.Check();
@@ -388,6 +391,7 @@ public sealed class MaterialPortTool : ITool
             var surfaceprop = BrushMaterials.Source1Surfaceprop(entry.Surfaceprop);
             var options = BrushOptions(entry, surfaceprop, run);
             options.WriteToolCopy = blends && built.Count == 0;
+            if (sheet is not null && HotspotSheet.SharesLayerUvs(prepared.Vmat, entry.Layer)) options.Hotspot = sheet;
             var materialPath = Resources.UnderNamespace(run.Namespace, entry.RelDir);
             var folder = Path.Combine(run.Output, "materials", materialPath);
             var result = MaterialBuilder.Build(entry.ToSource(includeTint: false), folder, entry.Name, materialPath, options, run.Port.For(entry.Name));
@@ -399,6 +403,8 @@ public sealed class MaterialPortTool : ITool
             if (entry.Shader.Contains("glass")) adapted.Add("Source 2 glass effects adapted to stock brush transparency and cubemap reflection");
             if (entry.Selfillum) adapted.Add("Brush emission uses stock unlit additive detail; dynamic emissive flow is not reproduced");
             if (surfaceprop != entry.Surfaceprop) adapted.Add($"Surface property {entry.Surfaceprop} mapped to {surfaceprop}");
+            if (sheet is not null && options.Hotspot is null)
+                adapted.Add($"Hotspot sheet {sheet.Reference} not written: this layer is sampled at its own scale, so the first layer's rectangles do not fit it");
             var maps = new JsonObject();
             foreach (var (role, image) in entry.Resolved)
                 maps[role] = new JsonObject { ["path"] = image, ["sha256"] = Digest.File(image), ["resolution"] = entry.Sources.GetValueOrDefault(role) };
@@ -421,9 +427,42 @@ public sealed class MaterialPortTool : ITool
         }
         if (failed) failures++;
         var record = new JsonObject { ["resource"] = prepared.Resource, ["status"] = failed ? "failed" : "complete", ["seconds"] = Math.Round((DateTime.UtcNow - started).TotalSeconds, 2), ["layers"] = layers };
-        if (!failed && BlendMaterial.Supports(entries) && VmatParser.ParseBlend(prepared.Vmat, prepared.TextureRoot) is { } blend) written += PortBlend(blend, entries[1], built, run, record);
+        if (hotspot is not null) record["hotspot"] = hotspot;
+        if (!failed && BlendMaterial.Supports(entries) && VmatParser.ParseBlend(prepared.Vmat, prepared.TextureRoot) is { } blend) written += PortBlend(blend, entries[1], built, run, record, sheet);
         brushes.Add(record);
         return written;
+    }
+
+    /// <summary>Reads the hotspot sheet the material names, with the report entry that says where it came from or why it is missing.</summary>
+    /// <remarks>A missing or unreadable sheet only costs the material its <c>.rect</c>, so it is logged and reported instead of failing the port.</remarks>
+    private static (HotspotSheet? Sheet, JsonObject? Report) Hotspot(Prepared prepared, Run run)
+    {
+        string? reference;
+        try
+        {
+            reference = HotspotSheet.ReferenceOf(prepared.Vmat);
+        }
+        catch (Exception exception) when (exception is KeyValuesError or IOException)
+        {
+            return (null, null);
+        }
+        if (reference is null) return (null, null);
+        var path = HotspotSheet.Locate(reference, prepared.Origin, prepared.TextureRoot);
+        if (path is null)
+        {
+            run.Tool.Log($"{prepared.Resource}: hotspot sheet {reference} not found. Game packs leave .rect files out; install the Workshop Tools so content\\<mod> holds them.", LogLevel.Warning);
+            return (null, new JsonObject { ["reference"] = reference, ["status"] = "missing", ["reason"] = "no content folder beside the source holds the sheet" });
+        }
+        try
+        {
+            var sheet = HotspotSheet.Load(reference, path);
+            return (sheet, new JsonObject { ["reference"] = reference, ["status"] = "converted", ["source"] = path, ["sha256"] = Digest.File(path), ["rectangles"] = sheet.Count, ["notes"] = Strings(sheet.Notes) });
+        }
+        catch (Exception exception) when (exception is InvalidDataException or IOException or InvalidOperationException or FormatException)
+        {
+            run.Tool.Log($"{prepared.Resource}: hotspot sheet {path} could not be read: {exception.Message}", LogLevel.Warning);
+            return (null, new JsonObject { ["reference"] = reference, ["status"] = "failed", ["source"] = path, ["reason"] = exception.Message });
+        }
     }
 
     private static MaterialOptions BrushOptions(VmatEntry entry, string surfaceprop, Run run) => new()
@@ -435,7 +474,7 @@ public sealed class MaterialPortTool : ITool
 
     /// <summary>Builds the material that blends two already built layers, repeating the second one first when it tiles faster.</summary>
     /// <remarks>The repeat goes in textures of its own, because the plain second layer may already sit on brushes in compiled maps.</remarks>
-    private static int PortBlend(VmatBlend blend, VmatEntry second, List<MaterialResult> built, Run run, JsonObject record)
+    private static int PortBlend(VmatBlend blend, VmatEntry second, List<MaterialResult> built, Run run, JsonObject record, HotspotSheet? sheet)
     {
         var (first, plain) = (built[0], built[1]);
         var surfaceprop = BrushMaterials.Source1Surfaceprop(second.Surfaceprop);
@@ -450,7 +489,7 @@ public sealed class MaterialPortTool : ITool
             options.RepeatEdge = BlendMaterial.RepeatEdge(plain, run.Clamp);
             repeated = MaterialBuilder.Build(second.ToSource(includeTint: false), first.OutputDir, name, first.MaterialPath, options, run.Port.For(name));
         }
-        var result = BlendMaterial.Build(blend, first, plain, repeated, run.Clamp, surfaceprop, run.Port.For(first.Name + "_blend"));
+        var result = BlendMaterial.Build(blend, first, plain, repeated, run.Clamp, surfaceprop, run.Port.For(first.Name + "_blend"), first.RectangleFile is null ? null : sheet);
         var written = result.Written.Concat(repeated?.Written ?? []).ToList();
         var files = new JsonArray();
         foreach (var path in written)
