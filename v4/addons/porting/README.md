@@ -38,3 +38,19 @@ restores them in the compiled files and then proves the result against the sourc
 Number formats, single-precision steps and rounding here are deliberate: they match
 what the Source tools read and what V3 produced. Change them only against a real
 compiled comparison.
+
+## Keeping the output small
+
+These follow [gm_content_optimizer](https://github.com/wrefgtzweve/gm_content_optimizer),
+applied while porting, so nothing has to be cleaned up afterwards.
+
+- A texture whose pixels are all one value is stored at 4x4. It samples the same at
+  any size. A brush material's base texture keeps its size, because that size sets
+  the texture's scale in the world and what its hotspot rectangles measure.
+- A texture without alpha is stored as DXT1, and one with only on-or-off alpha as
+  one-bit DXT1, when that reproduces every pixel. Particle sprites get this too.
+- A model ships only its `.dx90.vtx` mesh strips, the ones Garry's Mod loads. The
+  `.dx80.vtx` and `.sw.vtx` files studiomdl also writes stay in the compile folder.
+
+Mipmaps are always kept: removing them saves a quarter of a texture and makes it
+shimmer at a distance.
