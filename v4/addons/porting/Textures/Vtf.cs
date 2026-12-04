@@ -178,6 +178,10 @@ public sealed class Vtf
                     bgr[i * 3 + 2] = rgba[i * 4];
                 }
                 return bgr;
+            case VtfFormat.I8:
+                var luminance = new byte[pixels];
+                for (var i = 0; i < pixels; i++) luminance[i] = rgba[i * 4];
+                return luminance;
             default: throw new TextureError($"Writing {format} is not supported.");
         }
     }
