@@ -31,6 +31,7 @@ public sealed class SoundPortTool : ITool
             new("format", "Format", ParameterKind.Choice, "auto", Description: "Auto writes looping sounds as WAV with loop points and the rest as Ogg Vorbis. WAV writes everything as WAV. OGG writes everything as Ogg Vorbis, and loops are lost.", Choices: ["auto", "wav", "ogg"]),
             new("loop_names", "Loop names", ParameterKind.Lines, "*_lp*", Description: "File names that loop when their source carries no loop points, one pattern per line. They loop over the whole file. Empty loops only sounds whose source says so."),
             new("ogg_quality", "Ogg Vorbis quality", ParameterKind.Integer, "3", Description: "0 to 10. 3 is about 112 kbit/s for stereo and transparent for game sounds; each step down saves only a few percent.", Minimum: 0, Maximum: 10),
+            new("trim_silence", "Trim silent endings", ParameterKind.Boolean, "true", Description: "Cuts the silence a sound ends on, when it is quieter than -55 dB and longer than 50 ms. Looping sounds are never cut, since their length is the loop, and a sound that is already Ogg Vorbis is left alone rather than encoded twice."),
             new("references", "Scripts to update", ParameterKind.Lines, Description: "Optional. Soundscape scripts, sound scripts or Lua files, one path per line. Every path in them to a sound this port wrote is pointed at the file's new extension. A copy of each file as it was goes to the job folder."),
             new("move_originals", "Move replaced originals to the job folder", ParameterKind.Boolean, "false", Description: "For a folder source. Moves each source file that a new file replaces, and each duplicate, into the job's originals folder, so the addon keeps one file per sound."),
             new("ffmpeg", "ffmpeg", ParameterKind.File, Description: "Leave empty to use the tools.ffmpeg setting, then PATH. Decodes and encodes the sounds."),
@@ -53,6 +54,7 @@ public sealed class SoundPortTool : ITool
         var references = SoundscapePortTool.Lines(arguments.Text("references")).Select(path => Path.GetFullPath(path.Trim('"'))).ToList();
         foreach (var reference in references.Where(path => !File.Exists(path))) throw new FileNotFoundException($"The script to update does not exist: {reference}");
         var moveOriginals = arguments.Boolean("move_originals");
+        var trimSilence = arguments.Text("trim_silence").Length == 0 || arguments.Boolean("trim_silence");
         var settings = context.Host.Settings;
         string Ffmpeg() => ExternalTools.Locate(arguments.Text("ffmpeg"), settings, "tools.ffmpeg", "ffmpeg.exe", "decode and encode sounds");
         string Vrf() => ExternalTools.Locate(arguments.Text("vrf"), settings, "tools.vrf", "Source2Viewer-CLI.exe", "decode compiled sounds");
@@ -78,7 +80,7 @@ public sealed class SoundPortTool : ITool
         var warnings = new List<string>();
         var report = new List<object>();
         var ported = new Dictionary<string, Ported>(StringComparer.OrdinalIgnoreCase);
-        int waves = 0, oggs = 0, looped = 0, approximated = 0, unchanged = 0, duplicates = 0, moved = 0, failed = 0;
+        int waves = 0, oggs = 0, looped = 0, approximated = 0, unchanged = 0, duplicates = 0, moved = 0, failed = 0, trimmed = 0;
         long before = 0, after = 0;
 
         for (var index = 0; index < groups.Count; index++)
@@ -108,6 +110,14 @@ public sealed class SoundPortTool : ITool
                 var keep = file.Extension == extension && SoundEncoder.Playable(sound.Audio) && (wave
                     ? (WaveFile.ReadLoop(bytes) is not null) == sound.Loops && origin != "name" && IsPlainPcm(bytes)
                     : true);
+                var cut = 0.0;
+                if (trimSilence && !sound.Loops && !(keep && !wave) && SilenceTrim.Tail(sound.Audio) is var shorter && shorter.Frames < sound.Audio.Frames)
+                {
+                    cut = (double)(sound.Audio.Frames - shorter.Frames) / sound.Audio.SampleRate;
+                    sound = sound with { Audio = shorter };
+                    keep = false;
+                    trimmed++;
+                }
                 if (keep)
                 {
                     if (!same) await File.WriteAllBytesAsync(destination, bytes, cancellationToken);
@@ -146,7 +156,7 @@ public sealed class SoundPortTool : ITool
                 report.Add(new
                 {
                     sound = relative, source = file.Key, output = destination, format = extension[1..], looped = loops, loop = loops ? origin : "none",
-                    approximated = loops && origin == "name", unchanged = keep, rate = sound.Audio.SampleRate, channels = sound.Audio.Channels,
+                    approximated = loops && origin == "name", unchanged = keep, trimmed_seconds = Math.Round(cut, 3), rate = sound.Audio.SampleRate, channels = sound.Audio.Channels,
                     duplicates = group.Skip(1).Select(member => member.Key), moved = replaced
                 });
             }
@@ -186,10 +196,11 @@ public sealed class SoundPortTool : ITool
 
         var summary = $"{waves + oggs} of {groups.Count} sounds written: {looped} looping WAV, {waves - looped} other WAV, {oggs} Ogg Vorbis";
         if (approximated > 0) summary += $"; {approximated} loops taken from the name";
+        if (trimmed > 0) summary += $"; {trimmed} silent endings trimmed";
         if (failed > 0 && failed == groups.Count) throw new InvalidDataException("No sound could be ported. " + summary);
         return new(summary, artifacts, JsonSerializer.SerializeToElement(new
         {
-            sounds = groups.Count, written = waves + oggs, wav = waves, ogg = oggs, looped, approximated, unchanged, duplicates, moved, failed,
+            sounds = groups.Count, written = waves + oggs, wav = waves, ogg = oggs, looped, approximated, unchanged, duplicates, moved, failed, trimmed,
             bytes_before = before, bytes_after = after, scripts = updated.Count, warnings = warnings.Count
         }));
     }

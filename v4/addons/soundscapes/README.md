@@ -144,6 +144,12 @@ Garry's Mod plays Ogg Vorbis through its sound engine, but `SoundDuration` reads
 length of an Ogg Vorbis file wrongly, so Lua that times something by it should use a
 WAV.
 
+**Trim silent endings** cuts the silence a sound ends on when it is quieter than
+-55 dB and lasts longer than 50 ms, the figures gm_content_optimizer uses. A 20 ms
+stretch of that silence is kept and faded to zero, so nothing audible changes and the
+cut cannot click. Looping sounds keep their length, because it is the loop, and a
+sound that is already Ogg Vorbis is copied as it is, not encoded a second time.
+
 ### Sources
 
 | Source | Paths |
