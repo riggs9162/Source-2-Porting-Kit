@@ -462,16 +462,18 @@ public static class MaterialBuilder
     }
 
     /// <summary>Writes one VTF, or starts writing it in the background while the result is collecting pending writes.</summary>
-    private static void Encode(ByteImage pixels, string target, MaterialResult result, MaterialOptions options, PortContext context, VtfFormat? format = null, uint flags = 0, double? coverageReference = null)
+    /// <param name="keepSize">Keeps a single-value texture at its full size. A brush's base texture needs it, because its pixel
+    /// size sets the texture's scale in the world and what its hotspot rectangles measure.</param>
+    private static void Encode(ByteImage pixels, string target, MaterialResult result, MaterialOptions options, PortContext context, VtfFormat? format = null, uint flags = 0, double? coverageReference = null, bool keepSize = false)
     {
         var vtfFormat = format ?? options.TextureFormat;
         if (result.Pending is { } pending)
         {
             result.Written.Add(target);
-            pending.Add((target, Task.Run(() => Textures.EncodeVtf(pixels, target, vtfFormat, flags, false, options.GenerateMipmaps, coverageReference))));
+            pending.Add((target, Task.Run(() => Textures.EncodeVtf(pixels, target, vtfFormat, flags, false, options.GenerateMipmaps, coverageReference, !keepSize))));
             return;
         }
-        Textures.EncodeVtf(pixels, target, vtfFormat, flags, false, options.GenerateMipmaps, coverageReference);
+        Textures.EncodeVtf(pixels, target, vtfFormat, flags, false, options.GenerateMipmaps, coverageReference, !keepSize);
         result.Written.Add(target);
         context.Log($"  wrote {Path.GetFileName(target)}");
     }
@@ -661,12 +663,12 @@ public static class MaterialBuilder
             {
                 Directory.CreateDirectory(outputDir);
                 Encode(ApplyOutputCap(basetexture, "color", options, context), Path.Combine(outputDir, name + "_color.vtf"), result, options, context, flags: Textures.FlagSrgb,
-                    coverageReference: options.Alphatest && !options.Translucent ? options.AlphatestReference : null);
+                    coverageReference: options.Alphatest && !options.Translucent ? options.AlphatestReference : null, keepSize: !ModelShader(options));
                 if (DetailWanted(source, options) && Textures.LoadRgba(source.Detail!.Path, options.ClampSize) is { } detail)
                     Encode(Textures.ToBytes(detail), Path.Combine(outputDir, name + "_detail.vtf"), result, options, context);
                 if (toolDimensions is var (toolHeight, toolWidth) && options.WriteToolCopy)
                 {
-                    Encode(Textures.ToBytes(Textures.Fit(Textures.ToFloat(basetexture), toolHeight, toolWidth)!), Path.Combine(outputDir, name + "_tool.vtf"), result, options, context, flags: Textures.FlagSrgb);
+                    Encode(Textures.ToBytes(Textures.Fit(Textures.ToFloat(basetexture), toolHeight, toolWidth)!), Path.Combine(outputDir, name + "_tool.vtf"), result, options, context, flags: Textures.FlagSrgb, keepSize: true);
                     result.ToolTexture = $"{materialPath}/{name}_tool";
                 }
                 if (normal is not null) EncodeNormal(ApplyOutputCap(normal, "normal", options, context), Path.Combine(outputDir, name + "_normal.vtf"), result, options, context);

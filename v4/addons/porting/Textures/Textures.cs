@@ -317,12 +317,36 @@ public static class Textures
         return candidate;
     }
 
+    /// <summary>The side of a stored single-value texture: one DXT block.</summary>
+    public const int UniformSize = 4;
+
+    /// <summary>True when every pixel of a four-channel image holds the same colour and alpha.</summary>
+    public static bool IsUniform(ByteImage rgba)
+    {
+        var data = rgba.Data.AsSpan();
+        if (rgba.Channels != 4 || data.Length < 8) return false;
+        var first = data[..4];
+        for (var i = 4; i < data.Length; i += 4)
+            if (!data.Slice(i, 4).SequenceEqual(first)) return false;
+        return true;
+    }
+
+    private static ByteImage Uniform(ByteImage rgba)
+    {
+        var small = new ByteImage(UniformSize, UniformSize, 4);
+        for (var i = 0; i < small.Data.Length; i += 4) rgba.Data.AsSpan(0, 4).CopyTo(small.Data.AsSpan(i));
+        return small;
+    }
+
     /// <summary>Writes three or four-channel 8-bit pixels as a VTF 7.4.</summary>
     /// <param name="coverageReference">An alpha-test threshold whose coverage every mip keeps, or null for plain filtered mips.</param>
-    public static string EncodeVtf(ByteImage pixels, string outputPath, VtfFormat format = VtfFormat.DXT5, uint flags = 0, bool invertGreen = false, bool mipmaps = true, double? coverageReference = null)
+    /// <param name="collapseUniform">Stores a texture whose pixels are all one value at <see cref="UniformSize"/>. It samples the same
+    /// at any size, so only a texture whose pixel size means something, such as a brush's base texture, has to keep it.</param>
+    public static string EncodeVtf(ByteImage pixels, string outputPath, VtfFormat format = VtfFormat.DXT5, uint flags = 0, bool invertGreen = false, bool mipmaps = true, double? coverageReference = null, bool collapseUniform = false)
     {
         if (pixels.Channels is not (3 or 4)) throw new TextureError($"Expected HxWx3 or HxWx4, got {pixels.Height}x{pixels.Width}x{pixels.Channels}");
         var rgba = pixels.ToRgba();
+        if (collapseUniform && (rgba.Width > UniformSize || rgba.Height > UniformSize) && IsUniform(rgba)) rgba = Uniform(rgba);
         var data = rgba.Data;
         if (invertGreen)
         {
