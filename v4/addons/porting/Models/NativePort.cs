@@ -258,6 +258,7 @@ public static partial class NativePort
         var collision = collisionAt >= 0 ? generated[collisionAt..] : "";
         var result = new NativePortResult(qc) { Files = [.. converted.Files], Bones = skin.Joints.Count, DynamicProp = options.DynamicProp };
         result.Warnings.AddRange(metadata.Warnings);
+        result.Warnings.AddRange(metadata.ResolveBones(skin.JointNames));
         result.Warnings = result.Warnings.Where(warning => !(warning.EndsWith(": Source 2 animation events require manual translation", StringComparison.Ordinal) &&
             eventSequences.Get(warning[..warning.IndexOf(':')]).Bool())).ToList();
         result.Warnings.AddRange(sidecar.Get("warnings").Arr().Select(warning => warning.Str()));

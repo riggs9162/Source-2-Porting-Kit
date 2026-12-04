@@ -88,6 +88,7 @@ public static partial class RagdollPort
         lines.AddRange(appearance.QcLines);
         lines.AddRange(SmdSkeleton.DefineBoneLines(combined, new(), 90.0));
         lines.Add($"$root \"{physics.RootBone}\"");
+        var renamedBones = metadata.ResolveBones(combined.JointNames);
         lines.AddRange(metadata.AttachmentQcLines(origin));
         lines.AddRange(metadata.HitboxQcLines());
         lines.AddRange(metadata.PoseParameterQcLines());
@@ -95,6 +96,7 @@ public static partial class RagdollPort
         lines.Add("$sequence \"ragdoll\" \"ragdoll.smd\" fps 30 activity \"ACT_DIERAGDOLL\" 1");
         if (origin.Length > 0) lines.Add($"$definebone \"{origin}\" \"\" 0 0 0 0 90 0 0 0 0 0 0 0");
         var warnings = new List<string>(physics.Warnings);
+        warnings.AddRange(renamedBones);
         warnings.AddRange(appearance.Report.Get("warnings").Arr().Select(warning => warning.Str()));
         foreach (var key in new[] { "attachments", "hitboxes" })
             foreach (var adaptation in metadataReport.Need(key).Need("adaptations").Arr())

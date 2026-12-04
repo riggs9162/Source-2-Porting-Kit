@@ -328,6 +328,31 @@ public sealed partial class ModelMetadata
         return $"\"{value}\"";
     }
 
+    /// <summary>Points attachments and hitboxes at the skeleton's own bone names.</summary>
+    /// <remarks>A Source 2 skeleton can keep a flattened Maya namespace in a bone's name, such as
+    /// <c>pasted__button_attach_bone</c>, while the model's attachments still name it <c>button_attach_bone</c>. A name the
+    /// skeleton lacks is matched to the one bone that ends in it after a namespace separator, <c>__</c> or <c>:</c>, or that
+    /// differs from it only in letter case. A name with no such bone, or with several, is left for the compiler to report.</remarks>
+    /// <returns>One warning for each reference it renamed.</returns>
+    public List<string> ResolveBones(IReadOnlyList<string> bones)
+    {
+        var warnings = new List<string>();
+        var known = bones.ToHashSet(StringComparer.Ordinal);
+        string Resolve(string kind, string owner, string bone)
+        {
+            if (bone.Length == 0 || known.Contains(bone)) return bone;
+            var matches = bones.Where(candidate => candidate.Equals(bone, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (matches.Count == 0)
+                matches = bones.Where(candidate => candidate.EndsWith("__" + bone, StringComparison.Ordinal) || candidate.EndsWith(":" + bone, StringComparison.Ordinal)).ToList();
+            if (matches.Count != 1) return bone;
+            warnings.Add($"{kind} '{owner}' names bone '{bone}', which the skeleton calls '{matches[0]}'");
+            return matches[0];
+        }
+        Attachments = Attachments.ConvertAll(item => item with { Bone = Resolve("Attachment", item.Name, item.Bone) });
+        Hitboxes = Hitboxes.ConvertAll(item => item with { Bone = Resolve("Hitbox", item.Name, item.Bone) });
+        return warnings;
+    }
+
     /// <summary>Emits attachments in source-local inches and QAngle degrees.</summary>
     /// <param name="modelSpaceBone">An identity-bind root that stays unanimated in every sequence. Existing
     /// skeleton roots are never chosen implicitly because they can move.</param>
