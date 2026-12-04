@@ -90,7 +90,7 @@ public sealed class MaterialSource
 /// <summary>How a normal map is stored on disk.</summary>
 public enum NormalStorage
 {
-    /// <summary>DXT at full size. Model materials use this, because curved surfaces hide the blocks.</summary>
+    /// <summary>DXT at full size. The smallest, but highlights and reflections break into square blocks.</summary>
     Compressed,
 
     /// <summary>Uncompressed at half size, down to 512. Takes the same space as <see cref="Compressed"/> at full size.</summary>

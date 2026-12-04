@@ -52,5 +52,10 @@ applied while porting, so nothing has to be cleaned up afterwards.
 - A model ships only its `.dx90.vtx` mesh strips, the ones Garry's Mod loads. The
   `.dx80.vtx` and `.sw.vtx` files studiomdl also writes stay in the compile folder.
 
+Normal maps are the exception to small: a model's normal map is stored uncompressed
+at full size, because DXT compression breaks highlights and reflections into square
+blocks. The Model port's **Model normal maps** option trades that back: `half` takes
+a quarter of the space, and `compressed` is the smallest and brings the blocks back.
+
 Mipmaps are always kept: removing them saves a quarter of a texture and makes it
 shimmer at a distance.

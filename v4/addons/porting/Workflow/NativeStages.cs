@@ -276,7 +276,7 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
                 TexCoordScale = (entry.TexCoordScale.U * layerScale.U, entry.TexCoordScale.V * layerScale.V),
                 TexCoordOffset = (entry.TexCoordOffset.U * layerScale.U, entry.TexCoordOffset.V * layerScale.V), TexCoordScroll = entry.TexCoordScroll, Additive = entry.Additive,
                 DetailMode = entry.DetailMode, DetailScale = entry.DetailScale, DetailOffset = entry.DetailOffset, DetailRotation = entry.DetailRotation,
-                DetailBlendFactor = entry.DetailBlendFactor, Unlit = unlit, Shader = unlit ? "UnlitGeneric" : "VertexLitGeneric"
+                DetailBlendFactor = entry.DetailBlendFactor, Unlit = unlit, Shader = unlit ? "UnlitGeneric" : "VertexLitGeneric", NormalStorage = options.ModelNormals
             };
             var result = MaterialBuilder.Build(entry.ToSource(), Path.Combine(payload, "materials", materialPath.Replace('/', Path.DirectorySeparatorChar)), target[(cut + 1)..], materialPath, material, context);
             written.AddRange(result.Written);

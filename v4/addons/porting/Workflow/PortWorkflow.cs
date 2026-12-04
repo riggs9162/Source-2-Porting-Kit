@@ -79,7 +79,7 @@ public static class PortWorkflow
     private static string Identity(WorkflowOptions options)
     {
         return string.Join('|', options.Sources, Location(options.Project), options.Namespace, options.ModelType, Location(options.MaterialSource),
-            Location(options.VrfExecutable), Location(options.Compiler), Location(options.Game), options.IncludeSourceAnimations, options.EmitNormal, options.FoliageSway, options.Resolution,
+            Location(options.VrfExecutable), Location(options.Compiler), Location(options.Game), options.IncludeSourceAnimations, options.EmitNormal, options.ModelNormals, options.FoliageSway, options.Resolution,
             options.StaticVariant, options.StaticResolution, options.SkyboxVariant, options.SkyboxResolution, options.SkyboxScale, options.CreatePlayermodels, options.Install, Location(options.GmodAddons), Location(options.AddonFolder), options.LoopAnimations, options.ExtraSkins, options.TextureSizes, options.CollisionSizeLimit, options.StaticOnly);
     }
 
@@ -210,6 +210,7 @@ public static class PortWorkflow
         Drop("compiler game folder", item => Location(item.Game), Built);
         Drop("texture size", item => item.Resolution, kind => kind == "materials");
         Drop("normal map", item => item.EmitNormal, kind => kind == "materials");
+        Drop("model normal map", item => item.ModelNormals, kind => kind is "materials" or "skybox_materials");
         Drop("foliage sway", item => item.FoliageSway, kind => kind is "materials" or "static_materials");
         Drop("static texture size", item => item.StaticResolution, kind => kind == "static_materials");
         Drop("skybox texture size", item => item.SkyboxResolution, kind => kind == "skybox_materials");
