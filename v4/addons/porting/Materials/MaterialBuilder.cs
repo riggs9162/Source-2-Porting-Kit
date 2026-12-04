@@ -66,6 +66,9 @@ public sealed class MaterialSource
     /// <summary>The animated glow of a <c>vr_energy_field.vfx</c> material, which replaces the generic self-illumination flow.</summary>
     public EnergyField? EnergyField { get; init; }
 
+    /// <summary>The CRT picture of a <c>vr_monitor.vfx</c> material, baked into its colour.</summary>
+    public MonitorScreen? Monitor { get; init; }
+
     /// <summary>Whether a role has any signal at all, a path or a constant.</summary>
     public bool Has(string role) => role switch
     {
@@ -602,6 +605,7 @@ public static class MaterialBuilder
             var invertGreen = PbrMaps.ShouldInvertGreen(options.NormalGreen, source.Normal?.Path);
             basetexture = PbrMaps.BakeBasetexture(maps.Color, ao, maps.Metallic, options.AoStrength, options.AoBokehStrength, options.MetalDiffuseSuppression, maps.Translucency,
                 tintable ? maps.Tintmask : null, source.ModelTintAmount, bakeDetail ? maps.Normal : null, options.NormalDetailStrength, invertGreen, maps.Selfillum);
+            if (source.Monitor is { } monitor) basetexture = MonitorScreenBaker.Bake(basetexture, monitor, WorkingCap(source, options), result.Notes);
             context.Check();
             if (emitBumpmap)
             {

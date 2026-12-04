@@ -118,7 +118,7 @@ public static class EnergyFieldBaker
     private const int MaxCycles = 8;
 
     /// <summary>Samples one channel with bilinear filtering, wrapping in both directions, as Source 2's flow sampler does.</summary>
-    private static double Sample(FloatImage image, double u, double v)
+    internal static double Sample(FloatImage image, double u, double v)
     {
         var x = u * image.Width - 0.5;
         var y = v * image.Height - 0.5;

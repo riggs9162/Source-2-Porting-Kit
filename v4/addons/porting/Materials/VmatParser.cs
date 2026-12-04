@@ -98,6 +98,9 @@ public sealed class VmatEntry
     /// <summary>The animated glow of a <c>vr_energy_field.vfx</c> material, or null for any other shader.</summary>
     public EnergyField? EnergyField { get; set; }
 
+    /// <summary>The CRT picture of a <c>vr_monitor.vfx</c> material, or null for any other shader.</summary>
+    public MonitorScreen? Monitor { get; set; }
+
     public string Surfaceprop { get; init; } = "";
     public bool Decal { get; init; }
     public string Layer { get; set; } = "";
@@ -161,6 +164,7 @@ public sealed class VmatEntry
             GlassFresnelExponent = GlassFresnelExponent,
             ModelTintAmount = ModelTintAmount,
             ColorTint = ColorTint,
+            Monitor = Monitor,
             EnergyField = glow && EnergyField is { } field
                 ? field with { Mask = Map("selfillum"), Phase = Map("selfillum_flow_phase"), Pass1 = field.Pass1 with { Waveform = Map("selfillum_flow_waveform") } }
                 : null
@@ -214,7 +218,7 @@ public static partial class VmatParser
     private static readonly string[] ConstantRoles = ["color", "normal", "ao", "selfillum", "translucency"];
 
     /// <summary>Shaders that render transparent even without an explicit blend flag.</summary>
-    private static readonly string[] TranslucentShaders = ["vr_glass.vfx", "vr_glass_markable.vfx", "vr_unlit.vfx", "vr_monitor.vfx"];
+    private static readonly string[] TranslucentShaders = ["vr_glass.vfx", "vr_glass_markable.vfx", "vr_unlit.vfx"];
 
     [GeneratedRegex("\"(?<key>Texture[A-Za-z0-9_]+|Glass[A-Za-z0-9_]+)\"\\s+\"(?<value>[^\"]+)\"")]
     private static partial Regex KeyPattern();
@@ -460,9 +464,9 @@ public static partial class VmatParser
             TwoSided = flags.GetValueOrDefault("F_RENDER_BACKFACES") == "1",
             WrapLighting = WrapsLight(shader, flags, Scalar("g_flDiffuseWrap")),
             TexCoordScale = Pair(vectors, "g_vTexCoordScale") ?? (1.0, 1.0),
-            TexCoordOffset = Pair(vectors, "g_vTexCoordOffset") ?? (0.0, 0.0),
+            TexCoordOffset = Pair(vectors, "g_vTexCoordOffset") ?? (shader == MonitorScreen.Shader ? (Scalar("g_flTexCoordOffsetU") ?? 0.0, Scalar("g_flTexCoordOffsetV") ?? 0.0) : (0.0, 0.0)),
             TexCoordScroll = Pair(vectors, "g_vTexCoordScrollSpeed") ?? (0.0, 0.0),
-            Unlit = flags.GetValueOrDefault("F_UNLIT") == "1",
+            Unlit = flags.GetValueOrDefault("F_UNLIT") == "1" || shader == MonitorScreen.Shader,
             SelfillumAlbedoFactor = Scalar("g_flSelfIllumAlbedoFactor"),
             OpacityScale = Scalar("g_flOpacityScale"),
             DetailMode = int.TryParse(flags.GetValueOrDefault("F_DETAIL_TEXTURE"), CultureInfo.InvariantCulture, out var detailMode) ? detailMode : 0,
@@ -546,6 +550,17 @@ public static partial class VmatParser
         }
         var dynamicBody = DynamicBlock().Match(text) is { Success: true } block ? block.Groups["body"].Value : "";
         foreach (Match match in AuthoredPattern().Matches(dynamicBody)) entry.Dynamic.Add(match.Groups["key"].Value);
+        if (shader == MonitorScreen.Shader)
+        {
+            string? Control(string key) => rawKeys.TryGetValue(key, out var raw) ? Resolve(raw, path, textureRoot, entry.Warnings) : null;
+            entry.Monitor = new MonitorScreen
+            {
+                Scanlines = Control("TextureScanlines"), Vignette = Control("TextureVignette"), FilmGrain = Control("TextureFilmGrain"), Contrast = Control("TextureContrastControl"),
+                Tint = Vec3("g_vColorTint") ?? [1.0, 1.0, 1.0], TintScale = Scalar("g_flTintScale") ?? 1.0, FilmGrainStrength = Scalar("g_flFilmGrainStrength") ?? 0.5,
+                ScanlineOffset = Pair(vectors, "g_vScanlineTextureOffset") ?? (0.0, 0.0), ReflectionStrength = Scalar("g_flReflectionStrength") ?? 10.0,
+                Movie = entry.Dynamic.Contains("g_tColor")
+            };
+        }
         if (shader == EnergyField.Shader)
         {
             string? Extra(string key) => rawKeys.TryGetValue(key, out var raw) ? Resolve(raw, path, textureRoot, entry.Warnings) : null;
