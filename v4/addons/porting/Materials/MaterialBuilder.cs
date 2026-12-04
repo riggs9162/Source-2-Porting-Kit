@@ -87,7 +87,7 @@ public sealed class MaterialSource
     };
 }
 
-/// <summary>How a normal map is stored on disk.</summary>
+/// <summary>How a normal map, and the Phong mask beside it, is stored on disk.</summary>
 public enum NormalStorage
 {
     /// <summary>DXT at full size. The smallest, but highlights and reflections break into square blocks.</summary>
@@ -528,10 +528,16 @@ public static class MaterialBuilder
         }
     }
 
-    private static void EncodeNormal(ByteImage pixels, string target, MaterialResult result, MaterialOptions options, PortContext context)
+    private static void EncodeNormal(ByteImage pixels, string target, MaterialResult result, MaterialOptions options, PortContext context) =>
+        EncodeLightingMap(pixels, target, result, options, context, Textures.FlagNormal);
+
+    /// <summary>Writes a texture that shapes highlights and reflections, stored as <see cref="MaterialOptions.NormalStorage"/> says.</summary>
+    /// <remarks>Normal maps and Phong masks share it. Compression blocks in either show as squares in every highlight, far more
+    /// plainly than they do in a colour texture.</remarks>
+    private static void EncodeLightingMap(ByteImage pixels, string target, MaterialResult result, MaterialOptions options, PortContext context, uint flags = 0)
     {
         if (options.NormalStorage == NormalStorage.Half) pixels = Textures.ClampBytes(pixels, Math.Max(SmallestHalvedNormal, Math.Max(pixels.Width, pixels.Height) / 2))!;
-        Encode(pixels, target, result, options, context, options.NormalStorage == NormalStorage.Compressed ? null : VtfFormat.BGRA8888, Textures.FlagNormal);
+        Encode(pixels, target, result, options, context, options.NormalStorage == NormalStorage.Compressed ? null : VtfFormat.BGRA8888, flags);
     }
 
     /// <summary>The size a texture would have had at the tool size, or null when it already does.</summary>
@@ -697,7 +703,7 @@ public static class MaterialBuilder
                     result.ToolTexture = $"{materialPath}/{name}_tool";
                 }
                 if (normal is not null) EncodeNormal(ApplyOutputCap(normal, "normal", options, context), Path.Combine(outputDir, name + "_normal.vtf"), result, options, context);
-                if (phong is not null) Encode(ApplyOutputCap(phong, "phong", options, context), Path.Combine(outputDir, name + "_phong.vtf"), result, options, context);
+                if (phong is not null) EncodeLightingMap(ApplyOutputCap(phong, "phong", options, context), Path.Combine(outputDir, name + "_phong.vtf"), result, options, context);
                 if (energy is not null)
                 {
                     Encode(ApplyOutputCap(energy.Mask, "selfillum", options, context), Path.Combine(outputDir, name + "_selfillum.vtf"), result, options, context, flags: Textures.FlagSrgb);

@@ -20,7 +20,7 @@ public sealed record WorkflowOptions
     public bool IncludeSourceAnimations { get; init; } = true;
     public bool EmitNormal { get; init; } = true;
 
-    /// <summary>How model normal maps are stored. Full is the default, because compression shows as square blocks in highlights and reflections.</summary>
+    /// <summary>How model normal maps and Phong masks are stored. Full is the default, because compression shows as square blocks in highlights and reflections.</summary>
     public NormalStorage ModelNormals { get; init; } = NormalStorage.Full;
 
     /// <summary>Ports Source 2 foliage wind as $treesway. A swaying material bakes its normal detail instead of shipping a $bumpmap, which tree sway cannot move.</summary>
