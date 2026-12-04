@@ -240,8 +240,16 @@ public static partial class PropPort
         int collisionLimit, IReadOnlyDictionary<string, PaintedLayer> painted, PortContext? context)
     {
         var mass = AuthoredMass(modelSet.RenderPath);
+        var planWarnings = new List<string>();
+        var plan = File.Exists(Path.ChangeExtension(modelSet.RenderPath, ".fidelity.json")) ? PropBodygroups.Plan(ModelFidelity.Load(modelSet.RenderPath), planWarnings) : null;
+        if (plan is not null)
+        {
+            planWarnings.Add($"A static prop cannot switch bodygroups, so it shows the first choice of each: {string.Join(", ", plan.Groups.Select(group => $"{group.Name} {group.Choices[0].SourceValue}"))}.");
+            if (lodSources.Count > 0) planWarnings.Add("The lower LODs keep every mesh group choice, because authored LOD meshes are not split by group.");
+        }
         var options = new ConversionOptions
         {
+            ExcludedMeshes = plan?.Hidden,
             ModelnamePrefix = PythonText.PosixParent(modelname), Cdmaterials = cdmaterials, ExportAnimations = false, Rigid = rigid, PreserveFolders = false, ReplaceExisting = true,
             AutoMass = mass is null, StaticMass = mass is { } authored && authored != 0 ? authored : 10.0, ExportPhysics = collision,
             SkipPhysicsForLarge = collisionLimit > 0, LargeModelThreshold = collisionLimit > 0 ? collisionLimit : double.MaxValue, PaintedLayers = painted
@@ -257,7 +265,7 @@ public static partial class PropPort
                 ["mass_source"] = mass is not null ? "authored" : "surfaceprop_density"
             }
             : new JsonObject { ["collision"] = false, ["surfaceprop"] = converted.Surfaceprop };
-        return new(qc, [.. converted.Files, .. lodFiles], physics, [.. converted.Warnings], lodLines, partitioned, converted.PaintedFaces);
+        return new(qc, [.. converted.Files, .. lodFiles], physics, [.. converted.Warnings, .. planWarnings], lodLines, partitioned, converted.PaintedFaces);
     }
 
     /// <summary>Writes a dynamic prop with its native skeleton, authored clips and bone-following collision.</summary>
@@ -332,7 +340,6 @@ public static partial class PropPort
         var warnings = ported.Warnings;
         warnings.AddRange(paintWarnings);
         if (painted.Count > 0 && lodSources.Count > 0) warnings.Add("Painted blend layers are split on the full-detail mesh only; its lower LODs show the first layer.");
-        if (fidelity.Get("groups").Bool()) warnings.Add("Source bodygroups are combined into one body; every mesh group choice renders together.");
         var distinct = warnings.Distinct(StringComparer.Ordinal).ToList();
         var report = new JsonObject
         {

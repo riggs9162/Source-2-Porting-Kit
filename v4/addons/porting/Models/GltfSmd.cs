@@ -20,6 +20,9 @@ public sealed record ConversionOptions
     /// <summary>Ignores any skeleton and writes the bind pose as one rigid mesh, which is what a separate static prop needs.</summary>
     /// <remarks>Skinned vertices are already in model space at the bind pose, so dropping the skin moves nothing.</remarks>
     public bool Rigid { get; init; }
+
+    /// <summary>Authored meshes to leave out of the render model, such as the bodygroup choices a static prop cannot switch to.</summary>
+    public IReadOnlySet<string>? ExcludedMeshes { get; init; }
     public double AnimationFps { get; init; } = 30.0;
     public bool AutoLoopDetect { get; init; } = true;
 
@@ -252,7 +255,7 @@ public static class GltfSmd
         }
         var (ok, missing) = GltfMeshLoader.PreflightCheck(modelSet.RenderPath);
         if (!ok) return Failed(result, $"missing dependencies: {string.Join(", ", missing)}", started);
-        var (renderMesh, loadError) = GltfMeshLoader.LoadMesh(modelSet.RenderPath);
+        var (renderMesh, loadError) = GltfMeshLoader.LoadMesh(modelSet.RenderPath, options.ExcludedMeshes);
         if (renderMesh is null) return Failed(result, $"could not load {Path.GetFileName(modelSet.RenderPath)}: {loadError}", started);
         result.PaintedFaces = PaintedLayers.Split(renderMesh, options.PaintedLayers);
         foreach (var (layer, faces) in result.PaintedFaces) Log($"{faces} painted face(s) moved to {layer}");

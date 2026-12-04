@@ -68,6 +68,23 @@ public sealed class SkinnedPrimitive
     /// <summary>Reads per-mesh-node skinned primitives, stripping the vmdl path prefix every mesh name carries.</summary>
     public static (List<(string Name, List<SkinnedPrimitive> Primitives)> Sets, List<SkinnedPrimitive> All) Collect(GltfDocument document, PortContext? context = null)
     {
+        var (sets, all) = CollectRaw(document);
+        if (sets.Count == 0) throw new InvalidDataException("no skinned meshes found in the GLB");
+        if (sets.Count > 1)
+        {
+            var prefix = sets[0].Name;
+            foreach (var (name, _) in sets.Skip(1))
+                while (!name.StartsWith(prefix, StringComparison.Ordinal)) prefix = prefix[..^1];
+            if (prefix.Length > 3)
+                sets = sets.ConvertAll(set => (set.Name.Length > prefix.Length ? set.Name[prefix.Length..] : set.Name, set.Primitives));
+        }
+        context?.Log($"{sets.Count} mesh set(s): {string.Join(", ", sets.Select(set => set.Name))}");
+        return (sets, all);
+    }
+
+    /// <summary>Reads per-mesh-node skinned primitives under the mesh names exactly as exported.</summary>
+    public static (List<(string Name, List<SkinnedPrimitive> Primitives)> Sets, List<SkinnedPrimitive> All) CollectRaw(GltfDocument document)
+    {
         var sets = new List<(string Name, List<SkinnedPrimitive> Primitives)>();
         var all = new List<SkinnedPrimitive>();
         var nodes = document.Nodes;
@@ -90,16 +107,6 @@ public sealed class SkinnedPrimitive
             }
             if (primitives.Count > 0) sets.Add((name, primitives));
         }
-        if (sets.Count == 0) throw new InvalidDataException("no skinned meshes found in the GLB");
-        if (sets.Count > 1)
-        {
-            var prefix = sets[0].Name;
-            foreach (var (name, _) in sets.Skip(1))
-                while (!name.StartsWith(prefix, StringComparison.Ordinal)) prefix = prefix[..^1];
-            if (prefix.Length > 3)
-                sets = sets.ConvertAll(set => (set.Name.Length > prefix.Length ? set.Name[prefix.Length..] : set.Name, set.Primitives));
-        }
-        context?.Log($"{sets.Count} mesh set(s): {string.Join(", ", sets.Select(set => set.Name))}");
         return (sets, all);
     }
 

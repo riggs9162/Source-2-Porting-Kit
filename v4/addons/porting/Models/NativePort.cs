@@ -136,10 +136,13 @@ public static partial class NativePort
     /// <remarks>This is what replaces the derived normals of the generic skinned SMD: the authored shading survives
     /// only through this path. In a metre export, positions take the scale and basis swap and normals take the swap.</remarks>
     /// <returns>The number of triangles written.</returns>
-    public static int WriteNativeReference(string path, GltfDocument document, GltfSkin skin, CoordinateMode coordinates)
+    /// <param name="include">Keeps only the meshes it accepts, by their exported glTF mesh name; null keeps every mesh.</param>
+    public static int WriteNativeReference(string path, GltfDocument document, GltfSkin skin, CoordinateMode coordinates, Func<string, bool>? include = null)
     {
         SmdSkeleton.WriteAnimation(skin, [skin.BindPose()], path, coordinates);
-        var (_, primitives) = SkinnedPrimitive.Collect(document);
+        var (sets, all) = SkinnedPrimitive.CollectRaw(document);
+        if (all.Count == 0) throw new InvalidDataException("no skinned meshes found in the GLB");
+        var primitives = include is null ? all : sets.Where(set => include(set.Name)).SelectMany(set => set.Primitives).ToList();
         var basis = GltfDocument.Source2Basis;
         var triangles = 0;
         using var output = Fmt.OpenText(path, true);
@@ -249,15 +252,47 @@ public static partial class NativePort
         var converted = GltfSmd.ConvertModelSet(modelSet, conversion, directory, outDir, context);
         if (!converted.Ok) throw new InvalidDataException(converted.Reason);
         var reference = Path.Combine(outDir, $"{stem}.smd");
-        var triangles = WriteNativeReference(reference, document, skin, coordinates);
+        var planWarnings = new List<string>();
+        var plan = options.DynamicProp && File.Exists(Path.ChangeExtension(glbPath, ".fidelity.json")) ? PropBodygroups.Plan(ModelFidelity.Load(glbPath), planWarnings) : null;
+        if (plan is not null && lodSources is { Count: > 0 })
+        {
+            planWarnings.Add("Source bodygroups are combined into one body because the model also authors LOD meshes; every mesh group choice renders together.");
+            plan = null;
+        }
+        var always = plan?.Always.ToHashSet(StringComparer.Ordinal);
+        var triangles = WriteNativeReference(reference, document, skin, coordinates, always is null ? null : name => always.Contains(PropBodygroups.MeshKey(glbPath, name)));
         if (originBone.Length > 0) SmdSkeleton.AddModelOriginBone(reference, skin.Joints.Count, originBone);
+        var bodygroupLines = new List<string>();
+        var bodygroupFiles = new List<string>();
+        foreach (var group in plan?.Groups ?? [])
+        {
+            bodygroupLines.AddRange([$"$bodygroup {ModelMetadata.Quoted(group.Name)}", "{"]);
+            foreach (var choice in group.Choices)
+            {
+                if (choice.Meshes.Count == 0)
+                {
+                    bodygroupLines.Add("    blank");
+                    continue;
+                }
+                var meshes = choice.Meshes.ToHashSet(StringComparer.Ordinal);
+                var path = Path.Combine(outDir, $"{stem}_{UnsafeFilename().Replace(group.Name, "_")}_{choice.SourceValue}.smd");
+                WriteNativeReference(path, document, skin, coordinates, name => meshes.Contains(PropBodygroups.MeshKey(glbPath, name)));
+                if (originBone.Length > 0) SmdSkeleton.AddModelOriginBone(path, skin.Joints.Count, originBone);
+                bodygroupFiles.Add(path);
+                bodygroupLines.Add($"    studio \"{Path.GetFileName(path)}\"");
+            }
+            bodygroupLines.Add("}");
+        }
+        if (plan is not null)
+            planWarnings.Add($"Source mesh groups port as {plan.Groups.Count} bodygroup(s): {string.Join(", ", plan.Groups.Select(group => group.Name))}; each lists the lit choice first where Alyx starts it switched off.");
         context?.Log($"Native reference: {triangles} triangles with authored vertex normals");
         var qc = Path.Combine(outDir, $"{stem}.qc");
         var generated = PythonText.Read(qc);
         var collisionAt = generated.IndexOf("$collisionmodel", StringComparison.Ordinal);
         var collision = collisionAt >= 0 ? generated[collisionAt..] : "";
-        var result = new NativePortResult(qc) { Files = [.. converted.Files], Bones = skin.Joints.Count, DynamicProp = options.DynamicProp };
+        var result = new NativePortResult(qc) { Files = [.. converted.Files, .. bodygroupFiles], Bones = skin.Joints.Count, DynamicProp = options.DynamicProp };
         result.Warnings.AddRange(metadata.Warnings);
+        result.Warnings.AddRange(planWarnings);
         result.Warnings.AddRange(metadata.ResolveBones(skin.JointNames));
         result.Warnings = result.Warnings.Where(warning => !(warning.EndsWith(": Source 2 animation events require manual translation", StringComparison.Ordinal) &&
             eventSequences.Get(warning[..warning.IndexOf(':')]).Bool())).ToList();
@@ -307,6 +342,8 @@ public static partial class NativePort
             if (surfaces[index].Get("default_off").Bool()) choices.Reverse();
             lines.AddRange([$"$bodygroup \"{overlayStem}\"", "{", .. choices, "}"]);
         }
+        lines.AddRange(bodygroupLines);
+        if (triangles == 0 && plan is not null) lines = lines.Where(line => line != $"$body \"body\" \"{stem}.smd\"").ToList();
         if (originBone.Length > 0) lines.Add($"$definebone \"{originBone}\" \"\" 0 0 0 0 90 0 0 0 0 0 0 0");
         var maxVerts = MaxVerts().Match(generated);
         if (maxVerts.Success) lines.Insert(1, maxVerts.Value);
@@ -373,7 +410,7 @@ public static partial class NativePort
         Json.Save(report, new JsonObject
         {
             ["source"] = glbPath, ["modelname"] = modelname, ["dynamic_prop"] = options.DynamicProp, ["compiler_basis_yaw_degrees"] = CompilerBasisYaw,
-            ["overlays"] = new JsonArray(surfaces.Select(surface => surface.DeepClone()).ToArray()),
+            ["overlays"] = new JsonArray(surfaces.Select(surface => surface.DeepClone()).ToArray()), ["bodygroups"] = plan?.Report(),
             ["bones"] = new JsonArray(skin.JointNames.Select(name => (JsonNode?)name).ToArray()), ["sequences"] = audit,
             ["compatibility_bones"] = new JsonArray(result.CompatibilityBones.Select(name => (JsonNode?)name).ToArray()),
             ["physics"] = result.Physics.DeepClone(), ["attachments"] = result.Attachments, ["hitboxes"] = result.Hitboxes,

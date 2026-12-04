@@ -363,7 +363,8 @@ public static class GltfMeshLoader
     /// <returns>The mesh, or null with a reason. Failures are values because a stub physics file is ordinary.</returns>
     /// <remarks>UVs are never wrapped, clamped or normalized here; SMD export controls that. Pieces are concatenated
     /// by hand, because a general concatenation would atlas-pack per-piece textures and remap their UVs.</remarks>
-    public static (ModelMesh? Mesh, string Error) LoadMesh(string path)
+    /// <param name="exclude">Authored mesh names to leave out, without the model-name prefix of the exported glTF names.</param>
+    public static (ModelMesh? Mesh, string Error) LoadMesh(string path, IReadOnlySet<string>? exclude = null)
     {
         try
         {
@@ -375,6 +376,11 @@ public static class GltfMeshLoader
             foreach (var mesh in document.Meshes)
             {
                 var pieces = new List<Piece>();
+                if (exclude is not null && exclude.Contains(PropBodygroups.MeshKey(path, mesh.Get("name").Str())))
+                {
+                    meshes.Add(pieces);
+                    continue;
+                }
                 foreach (var primitive in mesh.Get("primitives").Arr())
                     if (ReadPiece(document, primitive) is { } piece) pieces.Add(piece);
                 meshes.Add(pieces);
