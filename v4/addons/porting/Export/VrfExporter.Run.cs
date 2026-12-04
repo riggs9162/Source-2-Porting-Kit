@@ -174,20 +174,37 @@ public static partial class VrfExporter
         {
             if (commands.Count > 1) context.Log($"Export pass {pass + 1}/{commands.Count}");
             var result = await StreamAsync(commands[pass], context);
-            code = code != 0 ? code : result;
+            for (var retry = 1; result.Code != 0 && result.Contended && retry <= ContentionRetries; retry++)
+            {
+                context.Log($"Source 2 Viewer collided with itself writing a file; exporting again ({retry}/{ContentionRetries})");
+                result = await StreamAsync(commands[pass], context);
+            }
+            code = code != 0 ? code : result.Code;
         }
         return code;
     }
 
+    private const int ContentionRetries = 2;
+
     /// <summary>Runs the viewer and forwards each output line to the log. A launch failure fails this export only;
     /// cancellation is left to propagate.</summary>
-    private static async Task<int> StreamAsync(IReadOnlyList<string> arguments, PortContext context)
+    /// <remarks>Source 2 Viewer writes textures on parallel tasks, and a render model and its physics model can both write
+    /// the same shared image, such as <c>physics_world.png</c>, at once. The loser fails with a sharing violation and the
+    /// whole export exits non-zero, so <see cref="RunPassesAsync"/> runs such a pass again.</remarks>
+    /// <returns>The exit code, and whether the viewer reported a file another process was using.</returns>
+    private static async Task<(int Code, bool Contended)> StreamAsync(IReadOnlyList<string> arguments, PortContext context)
     {
         context.Check();
         context.Log("Running: " + PathText.Format(arguments));
+        var contended = false;
         try
         {
-            return (await context.Processes.RunAsync(new(arguments[0], arguments.Skip(1).ToArray()), line => context.Log(line.Text), context.Token)).ExitCode;
+            var result = await context.Processes.RunAsync(new(arguments[0], arguments.Skip(1).ToArray()), line =>
+            {
+                contended |= line.Text.Contains("because it is being used by another process", StringComparison.Ordinal);
+                context.Log(line.Text);
+            }, context.Token);
+            return (result.ExitCode, contended);
         }
         catch (Exception exception) when (ExportErrors.IsStart(exception))
         {
