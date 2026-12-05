@@ -266,12 +266,23 @@ public static partial class Vmt
         return Vec3([1.0, 1.5 - 0.5 * metal, 3.0 - 2.0 * metal]);
     }
 
-    /// <summary>Uses LightmappedGeneric's unlit additive detail pass for separate brush emission.</summary>
-    /// <remarks>This shader exposes neither VertexLitGeneric's separate self-illumination mask nor the emissive-flow pass. Detail blend mode 5 preserves independent RGB emission without consuming the base texture's opacity alpha.</remarks>
-    public static OrderedDictionary<string, string> BrushSelfillumParams(string glowPath, string baseColorPath, string mode = "selfillum", IReadOnlyList<double>? tint = null, double brightness = 1.0) => new()
+    /// <summary>Brush emission through LightmappedGeneric's $selfillum, with the glow mask in the base texture's alpha.</summary>
+    /// <remarks>Verified in Garry's Mod: LightmappedGeneric ignores $selfillummask and draws detail blend mode 5 like mode 0, which turns
+    /// every unlit pixel of the surface black, so the mask has to ride in the base alpha. The shader lerps the lit colour towards
+    /// base × $selfillumtint by that alpha, so the tint carries the glow's colour and brightness.</remarks>
+    public static OrderedDictionary<string, string> BrushSelfillumParams(IReadOnlyList<double>? tint = null, double brightness = 1.0) => new()
+    {
+        ["$selfillum"] = "1",
+        ["$selfillumtint"] = Vec3((tint ?? [1.0, 1.0, 1.0]).Select(channel => Math.Max(0.0, channel * brightness)))
+    };
+
+    /// <summary>Brush emission for a transparent brush, whose base alpha already holds its opacity: an additive detail layer.</summary>
+    /// <remarks>Detail blend mode 1 adds the glow to the colour before lighting, so it shows only where the surface is lit. It is the
+    /// closest LightmappedGeneric offers once the base alpha is taken, because mode 5 is drawn like mode 0 on brushes.</remarks>
+    public static OrderedDictionary<string, string> BrushGlowDetailParams(string glowPath, IReadOnlyList<double>? tint = null, double brightness = 1.0) => new()
     {
         ["$detail"] = glowPath,
-        ["$detailblendmode"] = "5",
+        ["$detailblendmode"] = "1",
         ["$detailblendfactor"] = "1",
         ["$detailscale"] = "1",
         ["$detailtint"] = Vec3((tint ?? [1.0, 1.0, 1.0]).Select(channel => Math.Max(0.0, channel * brightness)))

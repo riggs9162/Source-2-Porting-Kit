@@ -577,6 +577,35 @@ public static partial class PbrMaps
         return output;
     }
 
+    /// <summary>Writes a brush's glow into its base texture's alpha, as LightmappedGeneric's $selfillum reads it.</summary>
+    /// <remarks>The shader draws base × tint where alpha is one, so each pixel's alpha is the glow's linear luminance over the base
+    /// colour's, clamped to one. Where the glow is brighter than its base allows, the tint makes up the difference.</remarks>
+    public static void PackGlowIntoAlpha(ByteImage basetexture, ByteImage glow)
+    {
+        var resized = glow.Width == basetexture.Width && glow.Height == basetexture.Height ? glow : Resampler.Resize(glow, basetexture.Width, basetexture.Height, Resampler.Filter.Lanczos);
+        var lookup = new float[256];
+        for (var i = 0; i < 256; i++) lookup[i] = i / 255f <= 0.04045f ? i / 255f / 12.92f : MathF.Pow((i / 255f + 0.055f) / 1.055f, 2.4f);
+        float Luminance(byte[] data, int at, int channels) => 0.2126f * lookup[data[at]] + 0.7152f * lookup[data[at + 1]] + 0.0722f * lookup[data[at + 2]];
+        for (var i = 0; i < basetexture.Width * basetexture.Height; i++)
+        {
+            var emitted = Luminance(resized.Data, i * resized.Channels, resized.Channels);
+            var albedo = Luminance(basetexture.Data, i * 4, 4);
+            var alpha = emitted <= 0f ? 0f : albedo <= 1e-4f ? 1f : Math.Clamp(emitted / albedo, 0f, 1f);
+            basetexture.Data[i * 4 + 3] = Quantize(alpha);
+        }
+    }
+
+    /// <summary>Makes the glow the whole base texture, fully self-lit, for an additive brush that shows nothing but its glow.</summary>
+    public static void ReplaceWithGlow(ByteImage basetexture, ByteImage glow)
+    {
+        var resized = glow.Width == basetexture.Width && glow.Height == basetexture.Height ? glow : Resampler.Resize(glow, basetexture.Width, basetexture.Height, Resampler.Filter.Lanczos);
+        for (var i = 0; i < basetexture.Width * basetexture.Height; i++)
+        {
+            for (var c = 0; c < 3; c++) basetexture.Data[i * 4 + c] = resized.Data[i * resized.Channels + c];
+            basetexture.Data[i * 4 + 3] = 255;
+        }
+    }
+
     /// <summary>The <c>_selfillum</c> mask: an sRGB colour map where non-black pixels glow.</summary>
     public static ByteImage BakeSelfillum(FloatImage selfillum)
     {

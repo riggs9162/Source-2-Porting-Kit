@@ -617,6 +617,7 @@ public static class MaterialBuilder
         var emitBumpmap = options.EmitNormal && !(flatNormal && !emitPhong);
         if (!emitBumpmap) result.Dropped.Add(("bumpmap", !options.EmitNormal ? "the material is shipping without one" : "the normal map is flat"));
         ByteImage? basetexture = null, normal = null, phong = null, envmask = null, selfillum = null;
+        var glowInBaseAlpha = !compute && BrushGlowInBaseAlpha(options) && source.Has("selfillum");
         var maskInNormal = false;
         var tintable = options.Tintable;
         var bakeDetail = false;
@@ -699,6 +700,21 @@ public static class MaterialBuilder
                     result.Dropped.Add(("selfillum", "the glow mask is black"));
                 }
             }
+            if (BrushGlowInBaseAlpha(options) && selfillum is not null && basetexture is not null)
+            {
+                if (options.Additive)
+                {
+                    PbrMaps.ReplaceWithGlow(basetexture, selfillum);
+                    result.Notes.Add("Additive brush glow drawn with $selfillum and $additive; the glow is the base texture");
+                }
+                else
+                {
+                    PbrMaps.PackGlowIntoAlpha(basetexture, selfillum);
+                    result.Notes.Add("Brush glow drawn with $selfillum from the base texture's alpha; its colour comes from the base colour times the tint");
+                }
+                selfillum = null;
+                glowInBaseAlpha = true;
+            }
             if (options.Unlit && selfillum is not null && basetexture is not null)
             {
                 PbrMaps.AddGlow(basetexture, selfillum, source.SelfillumTint ?? [1.0, 1.0, 1.0], (source.SelfillumBrightness ?? 1.0) * (source.SelfillumOverallScale ?? 1.0));
@@ -751,7 +767,7 @@ public static class MaterialBuilder
             if (options.GenerateVmt)
             {
                 context.Check();
-                var extra = FakeExtraParams(source, options, name, materialPath, compute ? selfillum is not null : source.Has("selfillum"), energy);
+                var extra = FakeExtraParams(source, options, name, materialPath, compute ? selfillum is not null : source.Has("selfillum") && !glowInBaseAlpha, energy, glowInBaseAlpha);
                 if (hotspot is not null) extra["%rectanglemap"] = $"{materialPath}/{name}";
                 if (tintable && extra.GetValueOrDefault("$selfillum") == "1")
                     result.Notes.Add("$selfillum breaks the $blendtintbybasealpha combo - switch the glow mode to Emissive Blend to keep the prop colourable");
@@ -788,7 +804,7 @@ public static class MaterialBuilder
     /// draws alpha-tested surfaces with alpha to coverage, so their edges stay soft under multisampling; $allowalphatocoverage
     /// does the same in Source 1 when MSAA is on and falls back to the hard cutout when it is off.</remarks>
     private static OrderedDictionary<string, string> FakeExtraParams(MaterialSource source, MaterialOptions options, string name, string materialPath, bool hasSelfillum,
-        EnergyFieldBake? energy)
+        EnergyFieldBake? energy, bool glowInBaseAlpha)
     {
         var extra = new OrderedDictionary<string, string>();
         if (options.Decal) extra["$decal"] = "1";
@@ -821,11 +837,15 @@ public static class MaterialBuilder
             extra["$EmissiveBlendTint"] = $"[{tint} {tint} {tint}]";
             extra["$EmissiveBlendScrollVector"] = $"[{Fmt.G(Math.Round(energy.Scroll, 6))} 0]";
         }
+        else if (glowInBaseAlpha)
+        {
+            foreach (var (key, value) in Vmt.BrushSelfillumParams(source.SelfillumTint, (source.SelfillumBrightness ?? 1.0) * (source.SelfillumOverallScale ?? 1.0))) extra[key] = value;
+        }
         else if (hasSelfillum)
         {
             var brightness = (source.SelfillumBrightness ?? 1.0) * (source.SelfillumOverallScale ?? 1.0);
             var glow = options.Shader == "LightmappedGeneric"
-                ? Vmt.BrushSelfillumParams($"{materialPath}/{name}_selfillum", $"{materialPath}/{name}_color", options.GlowMode, source.SelfillumTint, brightness)
+                ? Vmt.BrushGlowDetailParams($"{materialPath}/{name}_selfillum", source.SelfillumTint, brightness)
                 : Vmt.SelfillumParams($"{materialPath}/{name}_selfillum", $"{materialPath}/{name}_color", options.GlowMode, source.SelfillumTint, brightness);
             foreach (var (key, value) in glow) extra[key] = value;
             if (HasSelfillumFlow(source, options))
@@ -838,6 +858,10 @@ public static class MaterialBuilder
         }
         return extra;
     }
+
+    /// <summary>Whether a brush's glow goes into its base alpha for $selfillum: an opaque, lit, non-decal LightmappedGeneric material.</summary>
+    private static bool BrushGlowInBaseAlpha(MaterialOptions options) =>
+        options.Shader == "LightmappedGeneric" && !options.Unlit && !options.Transparent && !options.Decal;
 
     /// <summary>The model shaders, lit and unlit, which both take texture transforms, scrolling and $detail.</summary>
     private static bool ModelShader(MaterialOptions options) => options.Shader is "VertexLitGeneric" or "UnlitGeneric";
