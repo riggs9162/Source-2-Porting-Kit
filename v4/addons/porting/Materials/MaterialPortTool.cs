@@ -6,9 +6,10 @@ namespace PortingKit.Addons.Porting;
 /// <summary>Ports Source 2 brush materials into a game-ready Source 1 material tree.</summary>
 /// <remarks>
 /// <para>Materials follow the recipe the Half-Life: Alyx brush pack was built with: LightmappedGeneric, surface properties translated
-/// to stock names, every authored blend layer exported as its own material, projected decals keeping decal intent, and a separate
-/// emission texture carried by the unlit additive detail pass so it never takes the opacity alpha. Every resource exports into its own
+/// to stock names, every authored blend layer exported as its own material, projected decals keeping decal intent, and emission drawn
+/// by $selfillum from the base texture's alpha (see <see cref="Vmt.BrushSelfillumParams"/>). Every resource exports into its own
 /// folder, because decoded maps from different materials otherwise collide under shared filenames.</para>
+/// <para>Layered parallax materials are flattened into one material instead of one per layer. See <see cref="ParallaxLayers"/>.</para>
 /// <para>A material painted between two layers also gets a <c>_blend</c> material that shows both on a displacement. See <see cref="BlendMaterial"/>.</para>
 /// <para>A material that names a hotspot sheet gets it as a Hammer++ <c>.rect</c> beside each of its VMTs. See <see cref="HotspotSheet"/>.
 /// Such a material ignores the Hammer and compile size: map editors fit a face to a rectangle in pixels of the texture they load and
@@ -375,6 +376,18 @@ public sealed class MaterialPortTool : ITool
     {
         var started = DateTime.UtcNow;
         var entries = VmatParser.ParseLayers(prepared.Vmat, prepared.Root, prepared.TextureRoot);
+        if (ParallaxLayers.Supports(entries))
+        {
+            var work = Path.Combine(Path.GetDirectoryName(prepared.Vmat)!, "_flattened", entries[0].Name);
+            try
+            {
+                entries = [ParallaxLayers.Flatten(prepared.Vmat, entries, prepared.TextureRoot, work, run.Clamp, run.Port.For(entries[0].Name))];
+            }
+            catch (Exception exception) when (exception is IOException or InvalidDataException or TextureError or KeyValuesError)
+            {
+                run.Tool.Log($"{prepared.Resource}: the parallax layers could not be flattened, so each is ported on its own: {exception.Message}", LogLevel.Warning);
+            }
+        }
         var layers = new JsonArray();
         var built = new List<MaterialResult>();
         var written = 0;
@@ -404,7 +417,7 @@ public sealed class MaterialPortTool : ITool
             if (entry.Shader.Contains("parallax")) adapted.Add("Source 2 parallax is represented by base colour and tangent normals");
             if (entry.Decal) adapted.Add("Source 2 projected decal adapted to a Source 1 decal/overlay");
             if (entry.Shader.Contains("glass")) adapted.Add("Source 2 glass effects adapted to stock brush transparency and cubemap reflection");
-            if (entry.Selfillum) adapted.Add("Brush emission uses stock unlit additive detail; dynamic emissive flow is not reproduced");
+            if (entry.Selfillum) adapted.Add("Brush emission uses $selfillum from the base alpha; dynamic emissive flow is not reproduced");
             if (surfaceprop != entry.Surfaceprop) adapted.Add($"Surface property {entry.Surfaceprop} mapped to {surfaceprop}");
             if (sheet is not null && run.ToolSize > 0)
                 adapted.Add($"Hammer and compile size {run.ToolSize} not applied: hotspot faces are fitted to the sheet, which map editors measure in pixels of the texture itself");
@@ -473,7 +486,7 @@ public sealed class MaterialPortTool : ITool
     private static MaterialOptions BrushOptions(VmatEntry entry, string surfaceprop, Run run) => new()
     {
         ClampSize = run.Clamp, ToolSize = run.ToolSize, NormalStorage = run.NormalStorage, Branch = "gmod", Shader = "LightmappedGeneric", Surfaceprop = surfaceprop, Decal = entry.Decal, EmitNormal = entry.Has("normal"),
-        Translucent = entry.Translucent, Alphatest = entry.Alphatest, AlphatestReference = entry.AlphatestReference ?? 0.5, TwoSided = entry.TwoSided,
+        Translucent = entry.Translucent && !entry.Additive, Alphatest = entry.Alphatest, Additive = entry.Additive, AlphatestReference = entry.AlphatestReference ?? 0.5, TwoSided = entry.TwoSided,
         Tintable = false, NormalGreen = "flip", GlowMode = "selfillum", MetalDiffuseSuppression = MaterialDefaults.BrushMetalDiffuseSuppression
     };
 

@@ -82,7 +82,7 @@ public sealed class VmatEntry
     public double? MetallicConstant { get; set; }
     public bool Selfillum { get; set; }
     public double[]? SelfillumTint { get; init; }
-    public double? SelfillumBrightness { get; init; }
+    public double? SelfillumBrightness { get; set; }
     public double? SelfillumScale { get; init; }
     public double? SelfillumFlowAmount { get; init; }
     public double? SelfillumFlowSpeed { get; init; }
@@ -381,6 +381,9 @@ public static partial class VmatParser
         warnings.Add($"missing: {raw}");
         return null;
     }
+
+    /// <summary>Resolves a texture path authored in a vmat, as the parser resolves its own maps, or returns null for a literal or a missing file.</summary>
+    public static string? ResolveTexture(string raw, string vmatPath, string? textureRoot, List<string> warnings) => Resolve(raw, vmatPath, textureRoot, warnings);
 
     /// <summary>Reads text as UTF-8, silently dropping invalid bytes.</summary>
     private static string ReadText(string path) => Encoding.UTF8.GetString(File.ReadAllBytes(path)).Replace("\uFFFD", "").Replace("\r\n", "\n").Replace('\r', '\n');

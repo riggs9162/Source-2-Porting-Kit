@@ -214,6 +214,18 @@ uses the sharpest softness Alyx allows. With a **Hammer and compile size** the f
 layer's colour on a blend stops at that size, because a blend cannot layer a full-size
 texture over a small one; its normal map and the second layer keep their resolution.
 
+A layered parallax material, such as `vr_simple_2layer_parallax` or
+`vr_simple_3layer_parallax`, ports as one material that combines its layers the way
+Alyx's shader does when the surface is seen straight on: the front layer, and the
+deeper layers through its holes, with the glow of the deepest layer kept. The depth
+between the layers is not reproduced, and a flickering glow uses its average level.
+
+A glowing brush uses `$selfillum` with its glow mask in the base texture's alpha.
+LightmappedGeneric ignores `$selfillummask` and has no unlit detail blend in Garry's
+Mod, so this is the only way a brush glows in the dark. An additive glow, such as a
+light bridge, also gets `$additive`. A transparent brush needs its alpha for opacity,
+so its glow is an additive detail layer instead, which only shows where it is lit.
+
 A brush face stores its scale and shifts in texture pixels, so porting at a higher
 resolution stretches everything in Hammer and in any new compile. **Hammer and compile
 size** fixes that: set it to the size your maps were built with. `$basetexture` stays

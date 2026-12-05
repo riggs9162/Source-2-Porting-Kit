@@ -53,6 +53,24 @@ public sealed class DynamicExpression
         }
     }
 
+    /// <summary>The average of an expression over two minutes of play, per component, or null when it cannot be read.</summary>
+    public static double[]? Mean(string text)
+    {
+        if (TryParse(text) is not { } expression) return null;
+        const int steps = 4096;
+        const double span = 120.0;
+        var random = new Random(1);
+        double[]? sum = null;
+        for (var step = 0; step < steps; step++)
+        {
+            var value = expression.Evaluate((step + 0.5) * span / steps, random);
+            sum ??= new double[value.Length];
+            for (var i = 0; i < Math.Min(sum.Length, value.Length); i++) sum[i] += value[i];
+        }
+        var mean = sum!.Select(total => total / steps).ToArray();
+        return mean.All(double.IsFinite) ? mean : null;
+    }
+
     /// <summary>Evaluates at a time in seconds; <paramref name="random"/> supplies <c>random(a, b)</c>.</summary>
     public double[] Evaluate(double time, Random random) => Evaluate(root, time, random);
 
