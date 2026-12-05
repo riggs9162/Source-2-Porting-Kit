@@ -82,6 +82,10 @@ function Get-SourceFingerprint([string[]]$Projects) {
 <#
 .SYNOPSIS
 Builds every project in one parallel MSBuild run through a generated solution, and returns whether it succeeded.
+
+.DESCRIPTION
+The solution must list every project, libraries included. A solution builds a referenced project it does not list without the
+chosen configuration, so a Release desktop would ship a Debug Kit.Core and then load the Debug add-ons.
 #>
 function Invoke-CombinedBuild([string[]]$Projects, [string]$SolutionPath) {
     $entries = $Projects | ForEach-Object { '  <Project Path="{0}" />' -f [Security.SecurityElement]::Escape($_) }
@@ -92,9 +96,8 @@ function Invoke-CombinedBuild([string[]]$Projects, [string]$SolutionPath) {
 
 Push-Location -LiteralPath $PSScriptRoot
 try {
-    $hostProjects = @('src/Kit.Cli/Kit.Cli.csproj', 'src/Kit.Mcp/Kit.Mcp.csproj')
-    if (!$AgentsOnly) { $hostProjects = @('src/Kit.Desktop/Kit.Desktop.csproj') + $hostProjects }
-    $hostProjects = $hostProjects | ForEach-Object { [IO.Path]::GetFullPath((Join-Path $PSScriptRoot $_)) }
+    $hostProjects = @(Get-ChildItem -Path (Join-Path $PSScriptRoot 'src/*/*.csproj') | Sort-Object FullName | ForEach-Object FullName |
+        Where-Object { !$AgentsOnly -or $_ -notlike '*Kit.Desktop.csproj' })
     $addons = @(Get-AddonProject)
     $addonProjects = @($addons | Where-Object { $_.Project -and !$_.Problem } | ForEach-Object Project)
     $allProjects = @($hostProjects) + $addonProjects
