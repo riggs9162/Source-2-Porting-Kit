@@ -25,7 +25,9 @@ map uses.
 
 Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), then
 double-click `Start.cmd`. It builds the host and discovered add-on projects before
-launching the desktop application. Subsequent builds are incremental.
+launching the desktop application. Every project builds in one parallel run, and
+when no file under `src/` or `addons/` has changed since the last successful build,
+the build is skipped entirely. Pass `-Force` to `Build.ps1` to build anyway.
 An add-on build failure is shown in the add-on manager while independent add-ons
 remain usable. Running `Build.ps1` directly stops at the first build error.
 
