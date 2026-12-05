@@ -45,7 +45,7 @@ public static partial class VmatCoverage
         Rule("^(g_flRedShift|g_flGreenShift|g_flBlueShift|g_flJitterSpeed|TextureJitterControl|g_flVSYNCJumpScale|g_flReflectionStrength|g_fSpecularRoughness|g_flAlphaOutputMaximum|g_flAlphaOutputMinimum)$", NoEquivalent, "vr_monitor colour jitter, VSYNC roll and glass reflection"),
         Rule("^g_t[A-Z][A-Za-z0-9]*$", NotApplicable, "a compiled texture name; the port reads the authored texture it was built from"),
         Rule("^(F_TINT_MASK|g_flModelTintAmount)$", Translated, "$blendtintbybasealpha with the mask in basetexture alpha"),
-        Rule("^g_vColorTint$", Baked, "multiplied into the colour texture"),
+        Rule("^g_vColorTint$", Baked, "multiplied into the colour texture, only inside the tint mask when there is one"),
         Rule("^(g_flMetalness|g_flRoughness|F_METALNESS_TEXTURE|F_SPECULAR|F_SPECULAR_CUBE_MAP|F_AMBIENT_OCCLUSION_TEXTURE)$", Translated, "Phong and envmap response derived from roughness and metalness"),
         Rule("^(g_vTexCoordScale|g_vTexCoordOffset)$", Translated, "$basetexturetransform and the matching normal and mask transforms"),
         Rule("^g_vTexCoordScrollSpeed$", Translated, "TextureScroll proxy"),

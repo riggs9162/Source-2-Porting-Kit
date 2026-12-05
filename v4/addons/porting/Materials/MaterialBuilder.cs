@@ -415,7 +415,6 @@ public static class MaterialBuilder
         }
 
         var color = Rgba("color", source.Color, source.ColorConstant) ?? throw new MaterialError("No colour map (a material cannot be built without one)");
-        if (source.ColorTint is not null) color = Tinted(color, source.ColorTint);
         var normal = Rgba("normal", source.Normal, source.NormalConstant);
         if (normal is null)
         {
@@ -440,11 +439,13 @@ public static class MaterialBuilder
         }
         var heightmap = Scalar("heightmap", source.Heightmap, null);
         var selfillum = Rgba("selfillum", source.Selfillum, source.SelfillumConstant);
-        FloatImage? tintmask = null;
-        if (source.Tintmask is not null)
+        var authoredTintmask = source.Tintmask is null ? null : Scalar("tintmask", source.Tintmask, null);
+        if (source.ColorTint is not null) color = Tinted(color, source.ColorTint, authoredTintmask);
+        var tintmask = authoredTintmask;
+        if (tintmask is not null && options.Transparent)
         {
-            if (options.Transparent) context.Log("  tintmask: dropped, the alpha channel belongs to transparency");
-            else tintmask = Scalar("tintmask", source.Tintmask, null);
+            context.Log("  tintmask: dropped from alpha, the alpha channel belongs to transparency");
+            tintmask = null;
         }
         var present = new[] { color, normal, ao, roughness, metallic, translucency, selfillum, tintmask, heightmap }.OfType<FloatImage>().ToArray();
         var height = present.Max(item => item.Height);
@@ -462,11 +463,19 @@ public static class MaterialBuilder
         return new(Sized(color)!, Sized(normal)!, width, height, Sized(ao), Sized(roughness), Sized(metallic), Sized(translucency), Sized(selfillum), Sized(tintmask), Sized(heightmap));
     }
 
-    private static FloatImage Tinted(FloatImage color, double[] tint)
+    /// <summary>Multiplies a tint into the colour, only where the tint mask allows it when there is one.</summary>
+    /// <remarks>Source 2's <c>vr_complex</c> pixel shader computes lerp(colour, colour × tint, mask.r) under F_TINT_MASK, and the
+    /// vertex shader folds g_vColorTint into that tint, so an authored colour tint stays inside the mask exactly as the render colour
+    /// does. Without a mask the whole surface takes the tint.</remarks>
+    private static FloatImage Tinted(FloatImage color, double[] tint, FloatImage? mask = null)
     {
         var output = color.Copy();
+        var weight = mask is null ? null : PbrMaps.ScalarMap(mask, output.Height, output.Width, 0f);
         for (var i = 0; i < output.Height * output.Width; i++)
-            for (var c = 0; c < 3; c++) output.Data[i * output.Channels + c] *= (float)tint[c];
+        {
+            var amount = weight?.Data[i] ?? 1f;
+            for (var c = 0; c < 3; c++) output.Data[i * output.Channels + c] *= 1f + ((float)tint[c] - 1f) * amount;
+        }
         return output;
     }
 
