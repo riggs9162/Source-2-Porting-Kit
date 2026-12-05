@@ -10,9 +10,10 @@ namespace PortingKit.Addons.Porting;
 /// <c>"SubrectDefinition" "materials\combine\combine_wall_hs01a.rect"</c>, and several materials often share one sheet. The resource
 /// compiler leaves <c>.rect</c> files out of the game packs, so the sheet is read from the uncompiled content tree the Workshop Tools
 /// install: <c>content\&lt;mod&gt;</c> beside the <c>game\&lt;mod&gt;</c> folder the material came from.</para>
-/// <para>Source 2 measures each axis from 0 to 32768 whatever the texture's size. Hammer++ measures in pixels of the size it fits faces
-/// to: the Hammer size when the port repeats a larger texture with $basetexturetransform, otherwise the texture's own size. The
-/// conversion therefore happens per material, once that size is known.</para>
+/// <para>Source 2 measures each axis from 0 to 32768 whatever the texture's size. Hammer++ measures in pixels of the texture the
+/// material loads, so the conversion happens per material once that size is known. The Material port does not repeat a hotspot
+/// material with $basetexturetransform, because editors fit faces without the transform and the game would then repeat the fitted
+/// region.</para>
 /// <para>allowRotation becomes <c>rotate</c>. Hammer++ has no tiling, inset or named sets, so those are reported rather than written.</para>
 /// </remarks>
 public sealed class HotspotSheet

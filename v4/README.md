@@ -220,14 +220,15 @@ size** fixes that: set it to the size your maps were built with. `$basetexture` 
 the full-resolution colour, and `$basetexturetransform` repeats it as many times as it
 is larger than that size (four times for 2048 against 512), so every face keeps its
 scale and shifts in Hammer's 3D view and in the game. `$bumptransform` and
-`$envmapmasktransform` repeat the other maps to match. Hotspot rectangles belong at
-the smaller size, because Hammer++ fits faces before the transform repeats them.
+`$envmapmasktransform` repeat the other maps to match. Hotspot rectangles drawn by
+hand belong at the smaller size. Materials with a ported hotspot sheet ignore this
+setting, because map editors fit faces to the sheet without applying the transform.
 Decals are sized by their texture, so they get a smaller `$decalscale` instead.
 
 A material whose `.vmat` names a hotspot sheet (`SubrectDefinition` under
 `ToolAttributes`) also gets `<name>.rect` beside its VMT, linked with `%rectanglemap`,
-in Hammer++ pixels of the size its faces are fitted to: the Hammer and compile size
-when one is set, otherwise the colour texture's size. Game packs leave `.rect` files
+in Hammer++ pixels of the colour texture's own size. Such a material ignores the
+Hammer and compile size, so the editor's Fit and the game agree. Game packs leave `.rect` files
 out, so the sheet is read from the Workshop Tools content tree, `content\<mod>` beside
 the `game\<mod>` folder the material came from. A workshop pack has no such tree; its
 materials port without a sheet and the report says so. Every blend layer sampled at the

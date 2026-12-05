@@ -10,7 +10,9 @@ namespace PortingKit.Addons.Porting;
 /// emission texture carried by the unlit additive detail pass so it never takes the opacity alpha. Every resource exports into its own
 /// folder, because decoded maps from different materials otherwise collide under shared filenames.</para>
 /// <para>A material painted between two layers also gets a <c>_blend</c> material that shows both on a displacement. See <see cref="BlendMaterial"/>.</para>
-/// <para>A material that names a hotspot sheet gets it as a Hammer++ <c>.rect</c> beside each of its VMTs. See <see cref="HotspotSheet"/>.</para>
+/// <para>A material that names a hotspot sheet gets it as a Hammer++ <c>.rect</c> beside each of its VMTs. See <see cref="HotspotSheet"/>.
+/// Such a material ignores the Hammer and compile size: map editors fit a face to a rectangle in pixels of the texture they load and
+/// do not apply $basetexturetransform, so a repeated texture would be fitted to a region the transform then multiplies.</para>
 /// <para>Model materials are not ported here. The Model port builds them with its models, because their shader, Phong and folder
 /// depend on how the model is compiled.</para>
 /// </remarks>
@@ -25,7 +27,7 @@ public sealed class MaterialPortTool : ITool
             new("output", "Output folder", ParameterKind.Directory, Required: true, Description: "Receives the materials tree."),
             new("namespace", "Namespace", ParameterKind.Text, "ports", Description: "Folder inside materials, for example my_addon/props."),
             new("resolution", "Maximum resolution", ParameterKind.Choice, "original", Choices: TextureSize.Choices),
-            new("tool_size", "Hammer and compile size", ParameterKind.Choice, "off", Description: "Set this to the resolution your maps were built with. The full texture is repeated to fit that size in Hammer and in game, so every brush face keeps its scale and shifts. Hotspot rectangles are measured at that size, and ported hotspot sheets are written at it.", Choices: ["off", "512", "1024", "2048", "4096"]),
+            new("tool_size", "Hammer and compile size", ParameterKind.Choice, "off", Description: "Set this to the resolution your maps were built with. The full texture is repeated to fit that size in Hammer and in game, so every brush face keeps its scale and shifts. Hotspot rectangles are measured at that size. Materials with a ported hotspot sheet keep their own size, so editors fit them to the sheet directly.", Choices: ["off", "512", "1024", "2048", "4096"]),
             new("brush_normals", "Brush normal maps", ParameterKind.Choice, "half", Description: "Compression breaks reflections on smooth surfaces into square blocks. Half stays uncompressed at half size, which takes the same space as compressed at full size. Full is four times that. Compressed brings the blocks back.", Choices: ["half", "full", "compressed"]),
             new("vrf", "Source2Viewer-CLI", ParameterKind.File, Description: "Leave empty to use the tools.vrf setting, then PATH.")
         ]);
@@ -391,6 +393,7 @@ public sealed class MaterialPortTool : ITool
             var surfaceprop = BrushMaterials.Source1Surfaceprop(entry.Surfaceprop);
             var options = BrushOptions(entry, surfaceprop, run);
             options.WriteToolCopy = blends && built.Count == 0;
+            if (sheet is not null) options.ToolSize = 0;
             if (sheet is not null && HotspotSheet.SharesLayerUvs(prepared.Vmat, entry.Layer)) options.Hotspot = sheet;
             var materialPath = Resources.UnderNamespace(run.Namespace, entry.RelDir);
             var folder = Path.Combine(run.Output, "materials", materialPath);
@@ -403,6 +406,8 @@ public sealed class MaterialPortTool : ITool
             if (entry.Shader.Contains("glass")) adapted.Add("Source 2 glass effects adapted to stock brush transparency and cubemap reflection");
             if (entry.Selfillum) adapted.Add("Brush emission uses stock unlit additive detail; dynamic emissive flow is not reproduced");
             if (surfaceprop != entry.Surfaceprop) adapted.Add($"Surface property {entry.Surfaceprop} mapped to {surfaceprop}");
+            if (sheet is not null && run.ToolSize > 0)
+                adapted.Add($"Hammer and compile size {run.ToolSize} not applied: hotspot faces are fitted to the sheet, which map editors measure in pixels of the texture itself");
             if (sheet is not null && options.Hotspot is null)
                 adapted.Add($"Hotspot sheet {sheet.Reference} not written: this layer is sampled at its own scale, so the first layer's rectangles do not fit it");
             var maps = new JsonObject();
