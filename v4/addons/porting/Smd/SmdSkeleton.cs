@@ -118,8 +118,12 @@ public static class SmdSkeleton
     /// <remarks>Rotations land in columns X, Y, Z as roll, pitch and yaw, each wrapped into 0 to 2 pi the way
     /// the Source angle type wraps them. Bones in the wrong columns sit at cycled world transforms even though
     /// skinning still cancels, which shows up as bones drawn far from the mesh.</remarks>
-    public static void WriteSkeleton(TextWriter output, GltfSkin skin, IReadOnlyList<JointPose[]> frames, CoordinateMode coordinates)
+    /// <param name="compilerYaw">Turns root bones by this many degrees about Z, the same turn
+    /// <see cref="DefineBoneLines"/> gives $definebone roots, so a reference written with it already sits in the
+    /// $definebone frame.</param>
+    public static void WriteSkeleton(TextWriter output, GltfSkin skin, IReadOnlyList<JointPose[]> frames, CoordinateMode coordinates, double compilerYaw = 0.0)
     {
+        var compiler = CompilerTurn(compilerYaw);
         var names = BoneNames(skin);
         var order = NodeOrder(skin);
         output.Write("version 1\nnodes\n");
@@ -136,7 +140,11 @@ public static class SmdSkeleton
             for (var joint = 0; joint < skin.Joints.Count; joint++)
             {
                 var (translation, rotation, _) = frames[time][joint];
-                if (skin.Joints[joint].Parent is null) (translation, rotation) = coordinates.ApplyToRoot(translation, rotation);
+                if (skin.Joints[joint].Parent is null)
+                {
+                    (translation, rotation) = coordinates.ApplyToRoot(translation, rotation);
+                    if (compilerYaw != 0.0) (translation, rotation) = (compiler.Rotate(translation).Single(), (compiler * rotation).Single());
+                }
                 else translation = coordinates.ApplyToChild(translation);
                 var (pitch, yaw, roll) = rotation.ToQAngle();
                 output.Write(string.Join(' ', Fmt.Int(order[joint]), Fmt.F6(translation.X), Fmt.F6(translation.Y), Fmt.F6(translation.Z)));
@@ -149,12 +157,19 @@ public static class SmdSkeleton
     }
 
     /// <summary>Writes an animation-only SMD: nodes and skeleton with no triangles.</summary>
-    public static void WriteAnimation(GltfSkin skin, IReadOnlyList<JointPose[]> frames, string path, CoordinateMode coordinates)
+    public static void WriteAnimation(GltfSkin skin, IReadOnlyList<JointPose[]> frames, string path, CoordinateMode coordinates, double compilerYaw = 0.0)
     {
         if (skin.Joints.Count == 0) throw new InvalidDataException("Skin has no joints");
         if (frames.Count == 0) throw new InvalidDataException("No animation frames to write");
         using var output = Fmt.OpenText(path);
-        WriteSkeleton(output, skin, frames, coordinates);
+        WriteSkeleton(output, skin, frames, coordinates, compilerYaw);
+    }
+
+    /// <summary>The turn about Z, in degrees, that studiomdl applies to loaded SMD roots but not to $definebone roots.</summary>
+    public static Q4 CompilerTurn(double compilerYaw)
+    {
+        var half = Fmt.Radians(compilerYaw) * 0.5;
+        return new Q4(0.0, 0.0, Math.Sin(half), Math.Cos(half));
     }
 
     /// <summary>The skin root's bind as position and pitch, yaw, roll degrees.</summary>
@@ -172,8 +187,7 @@ public static class SmdSkeleton
     /// $definebone roots. Matching them keeps zero-weight sequence bones in the same orientation.</param>
     public static List<string> DefineBoneLines(GltfSkin skin, CoordinateMode coordinates, double compilerYaw = 0.0)
     {
-        var half = Fmt.Radians(compilerYaw) * 0.5;
-        var compiler = new Q4(0.0, 0.0, Math.Sin(half), Math.Cos(half));
+        var compiler = CompilerTurn(compilerYaw);
         var lines = new List<string>(skin.Joints.Count);
         foreach (var joint in skin.Joints)
         {
@@ -199,8 +213,10 @@ public static class SmdSkeleton
     }
 
     /// <summary>Appends an identity root to every frame without moving authored bones.</summary>
-    public static void AddModelOriginBone(string path, int index, string name)
+    /// <param name="compilerYaw">Turns the added root as <see cref="WriteSkeleton"/> turns a reference's roots.</param>
+    public static void AddModelOriginBone(string path, int index, string name, double compilerYaw = 0.0)
     {
+        var originLine = $"{index} 0 0 0 0 0 {Fmt.F6(Fmt.Radians(Fmt.WrapDegrees(compilerYaw)))}";
         var text = File.ReadAllText(path);
         var nodesAt = text.IndexOf("nodes\n", StringComparison.Ordinal);
         var prefix = text[..nodesAt];
@@ -223,13 +239,13 @@ public static class SmdSkeleton
             if (line.Length == 0) continue;
             if (line.StartsWith("time ", StringComparison.Ordinal))
             {
-                if (inFrame) output.Add($"{index} 0 0 0 0 0 0");
+                if (inFrame) output.Add(originLine);
                 inFrame = true;
             }
             output.Add(line);
         }
         if (!inFrame) throw new InvalidDataException($"SMD has no animation frames: {path}");
-        output.Add($"{index} 0 0 0 0 0 0");
+        output.Add(originLine);
         Fmt.WriteText(path, prefix + "nodes\n" + nodeLines + $"{index} \"{name}\" -1\nend\n" + before + "skeleton\n" + string.Join('\n', output) + "\nend\n" + tail);
     }
 

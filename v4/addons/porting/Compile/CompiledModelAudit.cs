@@ -589,6 +589,27 @@ public static partial class CompiledModelAudit
     /// <param name="qc">The QC that produced it.</param>
     /// <param name="report">The port report holding its authored expectations.</param>
     /// <param name="materialPayload">The addon root or material folder holding the shipped VMT and VTF files.</param>
+    /// <summary>Counts compiled tangents that leave their vertex's surface.</summary>
+    /// <remarks>Studiomdl writes them so when it rebinds a mesh from its SMD roots onto turned $definebone roots: it turns
+    /// positions and normals but not tangents. Normal maps and Phong highlights then light the wrong way.</remarks>
+    private static JsonObject AuditTangents(string mdl, JsonArray errors)
+    {
+        var compiled = CompiledLodVertices.ReadCompiledVertices(mdl);
+        var count = compiled.Tangents.Length / CompiledVertices.TangentStride;
+        var offSurface = 0;
+        for (var index = 0; index < count; index++)
+        {
+            var normal = index * CompiledVertices.VertexStride + 28;
+            var tangent = index * CompiledVertices.TangentStride;
+            var dot = 0.0;
+            for (var axis = 0; axis < 3; axis++)
+                dot += BitConverter.ToSingle(compiled.Vertices, normal + axis * 4) * BitConverter.ToSingle(compiled.Tangents, tangent + axis * 4);
+            if (Math.Abs(dot) > 0.5) offSurface++;
+        }
+        if (offSurface > 0) errors.Add($"{offSurface} of {count} compiled tangents leave their surface, so normal maps light wrongly");
+        return new JsonObject { ["count"] = count, ["off_surface"] = offSurface };
+    }
+
     public static JsonObject AuditCompiledModel(string mdl, string qc, JsonObject? report = null, string? materialPayload = null) =>
         Audit(mdl, qc, report, null, materialPayload);
 
@@ -637,6 +658,7 @@ public static partial class CompiledModelAudit
             if (vvdChecksum != compiled.Checksum || vvdLods != lodCount) errors.Add("MDL/VVD checksums or VVD/VTX LOD counts differ");
             var counts = vvd.Ints(16, 8);
             result["vertices_per_lod"] = CompiledText.Integers(vvdLods >= 0 ? counts.Take(vvdLods) : counts.SkipLast(-vvdLods));
+            result["tangents"] = AuditTangents(mdl, errors);
             var coverage = CompiledRenderCoverage.AuditRenderCoverage(mdl, qc, appearance, compiled);
             result["render_coverage"] = coverage;
             foreach (var error in coverage.Get("errors").Arr()) errors.Add(error?.DeepClone());

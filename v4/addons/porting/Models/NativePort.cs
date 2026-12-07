@@ -137,9 +137,14 @@ public static partial class NativePort
     /// only through this path. In a metre export, positions take the scale and basis swap and normals take the swap.</remarks>
     /// <returns>The number of triangles written.</returns>
     /// <param name="include">Keeps only the meshes it accepts, by their exported glTF mesh name; null keeps every mesh.</param>
-    public static int WriteNativeReference(string path, GltfDocument document, GltfSkin skin, CoordinateMode coordinates, Func<string, bool>? include = null)
+    /// <remarks>With <paramref name="compilerYaw"/> the skeleton's roots, vertices and normals are written already turned
+    /// into the $definebone frame. Left in the SMD frame, studiomdl rebinds the mesh onto the $definebone roots: it turns
+    /// positions and normals but keeps tangents from before the turn, so they no longer lie on the surface and normal maps
+    /// light wrongly.</remarks>
+    public static int WriteNativeReference(string path, GltfDocument document, GltfSkin skin, CoordinateMode coordinates, Func<string, bool>? include = null, double compilerYaw = 0.0)
     {
-        SmdSkeleton.WriteAnimation(skin, [skin.BindPose()], path, coordinates);
+        SmdSkeleton.WriteAnimation(skin, [skin.BindPose()], path, coordinates, compilerYaw);
+        var compiler = SmdSkeleton.CompilerTurn(compilerYaw);
         var (sets, all) = SkinnedPrimitive.CollectRaw(document);
         if (all.Count == 0) throw new InvalidDataException("no skinned meshes found in the GLB");
         var primitives = include is null ? all : sets.Where(set => include(set.Name)).SelectMany(set => set.Primitives).ToList();
@@ -164,6 +169,11 @@ public static partial class NativePort
                     {
                         position = basis.Direction(position);
                         normal = basis.Direction(normal);
+                    }
+                    if (compilerYaw != 0.0)
+                    {
+                        position = compiler.Rotate(position);
+                        normal = compiler.Rotate(normal);
                     }
                     var links = new List<(int Joint, double Weight)>(primitive.Slots);
                     for (var slot = 0; slot < primitive.Slots; slot++)
@@ -260,8 +270,8 @@ public static partial class NativePort
             plan = null;
         }
         var always = plan?.Always.ToHashSet(StringComparer.Ordinal);
-        var triangles = WriteNativeReference(reference, document, skin, coordinates, always is null ? null : name => always.Contains(PropBodygroups.MeshKey(glbPath, name)));
-        if (originBone.Length > 0) SmdSkeleton.AddModelOriginBone(reference, skin.Joints.Count, originBone);
+        var triangles = WriteNativeReference(reference, document, skin, coordinates, always is null ? null : name => always.Contains(PropBodygroups.MeshKey(glbPath, name)), CompilerBasisYaw);
+        if (originBone.Length > 0) SmdSkeleton.AddModelOriginBone(reference, skin.Joints.Count, originBone, CompilerBasisYaw);
         var bodygroupLines = new List<string>();
         var bodygroupFiles = new List<string>();
         foreach (var group in plan?.Groups ?? [])
@@ -276,8 +286,8 @@ public static partial class NativePort
                 }
                 var meshes = choice.Meshes.ToHashSet(StringComparer.Ordinal);
                 var path = Path.Combine(outDir, $"{stem}_{UnsafeFilename().Replace(group.Name, "_")}_{choice.SourceValue}.smd");
-                WriteNativeReference(path, document, skin, coordinates, name => meshes.Contains(PropBodygroups.MeshKey(glbPath, name)));
-                if (originBone.Length > 0) SmdSkeleton.AddModelOriginBone(path, skin.Joints.Count, originBone);
+                WriteNativeReference(path, document, skin, coordinates, name => meshes.Contains(PropBodygroups.MeshKey(glbPath, name)), CompilerBasisYaw);
+                if (originBone.Length > 0) SmdSkeleton.AddModelOriginBone(path, skin.Joints.Count, originBone, CompilerBasisYaw);
                 bodygroupFiles.Add(path);
                 bodygroupLines.Add($"    studio \"{Path.GetFileName(path)}\"");
             }
@@ -306,7 +316,7 @@ public static partial class NativePort
         if (boundPhysics is not null)
         {
             var physicsSmd = Path.Combine(outDir, $"{stem}_physics.smd");
-            var physics = NativePhysics.WriteKinematicPhysics(physPath, physicsSmd, reference, skin.JointNames, compilerRoot, nativeRoot);
+            var physics = NativePhysics.WriteKinematicPhysics(physPath, physicsSmd, reference, skin.JointNames, compilerRoot, nativeRoot, CompilerBasisYaw);
             collision = string.Join('\n', physics.QcLines) + "\n";
             result.Physics = physics.Report;
             result.Warnings.AddRange(physics.Warnings);

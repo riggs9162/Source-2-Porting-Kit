@@ -258,8 +258,9 @@ public static partial class NativePhysics
     /// with animated parts. The report separates source volume, thickness repairs and physical ancestry. The caller
     /// supplies a Source-inch native reference and retains its bones. Parts bound to the model origin follow the origin
     /// bone, normally the skeleton root.</remarks>
-    public static NativePhysicsResult WriteKinematicPhysics(string physPath, string smdPath, string referencePath, IReadOnlyList<string> boneNames, string rootBone, string originBone = "")
+    public static NativePhysicsResult WriteKinematicPhysics(string physPath, string smdPath, string referencePath, IReadOnlyList<string> boneNames, string rootBone, string originBone = "", double compilerYaw = 0.0)
     {
+        var compiler = SmdSkeleton.CompilerTurn(compilerYaw);
         var (header, parents) = ReferenceHeader(referencePath, boneNames);
         var documents = Kv3.ParseDocuments(File.ReadAllText(physPath));
         if (documents.Count != 1) throw new NativePhysicsException("Expected one Source 2 PHYS aggregate");
@@ -316,7 +317,12 @@ public static partial class NativePhysics
                 {
                     output.Write("physics\n");
                     for (var corner = 0; corner < 3; corner++)
-                        output.Write(SmdSkeleton.VertexLine(mesh.Vertices[mesh.Faces[face * 3 + corner]], normal, new(0, 0), [(joint, 1.0)]));
+                    {
+                        var vertex = mesh.Vertices[mesh.Faces[face * 3 + corner]];
+                        output.Write(compilerYaw == 0.0
+                            ? SmdSkeleton.VertexLine(vertex, normal, new(0, 0), [(joint, 1.0)])
+                            : SmdSkeleton.VertexLine(compiler.Rotate(vertex), compiler.Rotate(normal), new(0, 0), [(joint, 1.0)]));
+                    }
                 }
             output.Write("end\n");
         }
