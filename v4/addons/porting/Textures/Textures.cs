@@ -275,6 +275,20 @@ public static class Textures
         return 0;
     }
 
+    /// <summary>The block format a compressed texture is stored in: DXT1 when every pixel is opaque, DXT5 when alpha carries anything.</summary>
+    /// <remarks>Decided from the pixels before encoding, so an opaque texture always gets DXT1's half size and a texture with an
+    /// alpha mask, binary ones included, always keeps DXT5's smooth alpha. Alpha that is entirely zero may store a shader mask
+    /// and counts as carrying something. Uncompressed formats, and a DXT1 the caller chose because the alpha means nothing,
+    /// are kept.</remarks>
+    public static VtfFormat CompressedFormat(ByteImage rgba, VtfFormat format)
+    {
+        if (format is not (VtfFormat.DXT5 or VtfFormat.DXT3 or VtfFormat.DXT1_ONE_BIT_ALPHA)) return format;
+        if (rgba.Channels < 4) return VtfFormat.DXT1;
+        for (var i = 3; i < rgba.Data.Length; i += 4)
+            if (rgba.Data[i] < 255) return VtfFormat.DXT5;
+        return VtfFormat.DXT1;
+    }
+
     /// <summary>Decodes a VTF's largest mip as RGBA plus its header facts.</summary>
     public static (ByteImage Pixels, Vtf Texture) DecodeVtf(string path)
     {
@@ -284,7 +298,8 @@ public static class Textures
 
     /// <summary>Fits DXT alpha storage without changing decoded pixels, using the fOptimizer alpha rules.</summary>
     /// <remarks>
-    /// Fully zero alpha may store a shader mask, so it is preserved. All mips participate in the decision. Opaque data can drop to
+    /// No longer applied when the kit writes a texture, which picks DXT1 or DXT5 up front through <see cref="CompressedFormat"/>; kept
+    /// for measuring older output. Fully zero alpha may store a shader mask, so it is preserved. All mips participate in the decision. Opaque data can drop to
     /// DXT1 and binary alpha to one-bit DXT1, but only if every decoded pixel of every mip survives the re-encode: binary
     /// transparency that would crush RGB in a packed shader mask therefore keeps its original storage. Uncompressed data textures
     /// are never converted.
@@ -356,8 +371,9 @@ public static class Textures
         var name = Path.GetFileName(outputPath);
         try
         {
+            format = CompressedFormat(rgba, format);
             var header = (flags & ~FlagSrgb) | AlphaFlag(rgba, format);
-            OptimiseDxt(Vtf.Create(data, rgba.Width, rgba.Height, format, header, mipmaps, coverageReference)).Save(outputPath);
+            Vtf.Create(data, rgba.Width, rgba.Height, format, header, mipmaps, coverageReference).Save(outputPath);
         }
         catch (Exception exception) when (exception is not TextureError)
         {
@@ -367,12 +383,14 @@ public static class Textures
         return outputPath;
     }
 
-    /// <summary>Re-encodes an existing VTF at a new size, keeping its format and flags.</summary>
+    /// <summary>Re-encodes an existing VTF at a new size, keeping its flags and, for compressed textures, choosing DXT1 or DXT5 by its alpha.</summary>
     public static void ResizeVtf(string path, int width, int height)
     {
         var texture = Vtf.Read(path);
         var resized = Resampler.ResizePremultiplied(texture.Decode(0), width, height, Resampler.Filter.Lanczos);
-        OptimiseDxt(Vtf.Create(resized.Data, width, height, texture.Format, texture.Flags, true)).Save(path);
+        var format = CompressedFormat(resized, texture.Format);
+        var flags = format == VtfFormat.DXT1 ? texture.Flags & ~(FlagOneBitAlpha | FlagEightBitAlpha) : texture.Flags;
+        Vtf.Create(resized.Data, width, height, format, flags, true).Save(path);
     }
 
     /// <summary>Writes 8-bit greyscale, RGB or RGBA pixels as a PNG.</summary>
