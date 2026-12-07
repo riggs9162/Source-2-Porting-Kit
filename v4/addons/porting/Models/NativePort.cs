@@ -140,8 +140,9 @@ public static partial class NativePort
     /// <remarks>With <paramref name="compilerYaw"/> the skeleton's roots, vertices and normals are written already turned
     /// into the $definebone frame. Left in the SMD frame, studiomdl rebinds the mesh onto the $definebone roots: it turns
     /// positions and normals but keeps tangents from before the turn, so they no longer lie on the surface and normal maps
-    /// light wrongly.</remarks>
-    public static int WriteNativeReference(string path, GltfDocument document, GltfSkin skin, CoordinateMode coordinates, Func<string, bool>? include = null, double compilerYaw = 0.0)
+    /// light wrongly. With <paramref name="hardEdgeAngle"/> the authored normals are replaced by
+    /// <see cref="HardEdgeNormals"/>.</remarks>
+    public static int WriteNativeReference(string path, GltfDocument document, GltfSkin skin, CoordinateMode coordinates, Func<string, bool>? include = null, double compilerYaw = 0.0, double? hardEdgeAngle = null)
     {
         SmdSkeleton.WriteAnimation(skin, [skin.BindPose()], path, coordinates, compilerYaw);
         var compiler = SmdSkeleton.CompilerTurn(compilerYaw);
@@ -149,11 +150,13 @@ public static partial class NativePort
         if (all.Count == 0) throw new InvalidDataException("no skinned meshes found in the GLB");
         var primitives = include is null ? all : sets.Where(set => include(set.Name)).SelectMany(set => set.Primitives).ToList();
         var basis = GltfDocument.Source2Basis;
+        var rebuilt = hardEdgeAngle is { } angle ? HardEdgeNormals.Compute(primitives, angle) : null;
         var triangles = 0;
         using var output = Fmt.OpenText(path, true);
         output.Write("triangles\n");
-        foreach (var primitive in primitives)
+        for (var part = 0; part < primitives.Count; part++)
         {
+            var primitive = primitives[part];
             if (primitive.Normals is not { } normals) throw new InvalidDataException("Native export requires authored vertex normals");
             if (primitive.Texcoords is not { } texcoords) throw new InvalidDataException("Native export requires texture coordinates");
             for (var index = 0; index < primitive.Indices.Length; index += 3)
@@ -164,7 +167,7 @@ public static partial class NativePort
                 {
                     var vertex = primitive.Indices[index + corner];
                     var position = primitive.Vertices[vertex] * coordinates.Scale;
-                    var normal = normals[vertex];
+                    var normal = rebuilt?[part][index + corner] ?? normals[vertex];
                     if (coordinates.SwapAxes)
                     {
                         position = basis.Direction(position);
@@ -270,7 +273,9 @@ public static partial class NativePort
             plan = null;
         }
         var always = plan?.Always.ToHashSet(StringComparer.Ordinal);
-        var triangles = WriteNativeReference(reference, document, skin, coordinates, always is null ? null : name => always.Contains(PropBodygroups.MeshKey(glbPath, name)), CompilerBasisYaw);
+        var hardEdges = options.Overrides.HardEdgeAngle;
+        var triangles = WriteNativeReference(reference, document, skin, coordinates, always is null ? null : name => always.Contains(PropBodygroups.MeshKey(glbPath, name)), CompilerBasisYaw, hardEdges);
+        if (hardEdges is { } hardEdgeAngle) context?.Log($"Rebuilt vertex normals with hard edges past {Fmt.G(hardEdgeAngle)} degrees");
         if (originBone.Length > 0) SmdSkeleton.AddModelOriginBone(reference, skin.Joints.Count, originBone, CompilerBasisYaw);
         var bodygroupLines = new List<string>();
         var bodygroupFiles = new List<string>();
@@ -286,7 +291,7 @@ public static partial class NativePort
                 }
                 var meshes = choice.Meshes.ToHashSet(StringComparer.Ordinal);
                 var path = Path.Combine(outDir, $"{stem}_{UnsafeFilename().Replace(group.Name, "_")}_{choice.SourceValue}.smd");
-                WriteNativeReference(path, document, skin, coordinates, name => meshes.Contains(PropBodygroups.MeshKey(glbPath, name)), CompilerBasisYaw);
+                WriteNativeReference(path, document, skin, coordinates, name => meshes.Contains(PropBodygroups.MeshKey(glbPath, name)), CompilerBasisYaw, hardEdges);
                 if (originBone.Length > 0) SmdSkeleton.AddModelOriginBone(path, skin.Joints.Count, originBone, CompilerBasisYaw);
                 bodygroupFiles.Add(path);
                 bodygroupLines.Add($"    studio \"{Path.GetFileName(path)}\"");

@@ -28,6 +28,9 @@ public sealed partial record ModelOverrides
     /// <summary>This model's skybox form texture cap in place of the project's; zero keeps native size, a negative cap divides it.</summary>
     public int? SkyboxResolution { get; init; }
 
+    /// <summary>Rebuilds this model's vertex normals with hard edges where faces meet past this many degrees; null keeps the authored normals.</summary>
+    public double? HardEdgeAngle { get; init; }
+
     /// <summary>The largest model, in units along its longest side, that is given collision; zero gives every model collision.</summary>
     /// <remarks>vphysics can crash the engine on huge collision meshes, so models past this stay non-solid.</remarks>
     public int CollisionSizeLimit { get; init; } = WorkflowOptions.DefaultCollisionSizeLimit;
@@ -103,6 +106,19 @@ public sealed partial record ModelOverrides
         return result;
     }
 
+    /// <summary>Reads the hard edges setting: one <c>model: angle</c> line per model, the angle in degrees.</summary>
+    public static Dictionary<string, double> ParseHardEdges(string text)
+    {
+        var result = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (model, values) in ParseModelLines(text, "Hard edges", "angle"))
+        {
+            if (values.Count != 1 || !double.TryParse(values[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var angle) || angle is <= 0 or >= 180)
+                throw new InvalidDataException($"Hard edges: {model} takes one angle between 0 and 180 degrees");
+            result[model] = angle;
+        }
+        return result;
+    }
+
     /// <summary>Whether a per-model line names this model, by its file name or its full path under models.</summary>
     public static bool Names(string model, PortAsset asset) =>
         model.Equals(asset.Relative, StringComparison.OrdinalIgnoreCase) || model.Equals(Path.GetFileName(asset.Relative), StringComparison.OrdinalIgnoreCase);
@@ -112,7 +128,7 @@ public sealed partial record ModelOverrides
     {
         ParseLoopSequences(options.LoopAnimations);
         (string Setting, IEnumerable<string> Models)[] named =
-            [("Extra skins", ParseExtraSkins(options.ExtraSkins).Keys), ("Texture sizes", ParseTextureSizes(options.TextureSizes).Keys)];
+            [("Extra skins", ParseExtraSkins(options.ExtraSkins).Keys), ("Texture sizes", ParseTextureSizes(options.TextureSizes).Keys), ("Hard edges", ParseHardEdges(options.HardEdges).Keys)];
         foreach (var (setting, models) in named)
             foreach (var model in models)
             {
@@ -133,6 +149,7 @@ public sealed partial record ModelOverrides
             Resolution = sizes.Count > 0 ? sizes[0].Regular : null,
             StaticResolution = sizes.Count > 0 ? sizes[0].Static : null,
             SkyboxResolution = sizes.Count > 0 ? sizes[0].Skybox : null,
+            HardEdgeAngle = ParseHardEdges(options.HardEdges).Where(pair => Names(pair.Key, asset)).Select(pair => (double?)pair.Value).FirstOrDefault(),
             CollisionSizeLimit = options.CollisionSizeLimit
         };
     }

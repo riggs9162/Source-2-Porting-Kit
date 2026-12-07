@@ -80,7 +80,7 @@ public static class PortWorkflow
     {
         return string.Join('|', options.Sources, Location(options.Project), options.Namespace, options.ModelType, Location(options.MaterialSource),
             Location(options.VrfExecutable), Location(options.Compiler), Location(options.Game), options.IncludeSourceAnimations, options.EmitNormal, options.ModelNormals, options.FoliageSway, options.Resolution,
-            options.StaticVariant, options.StaticResolution, options.SkyboxVariant, options.SkyboxResolution, options.SkyboxScale, options.CreatePlayermodels, options.Install, Location(options.GmodAddons), Location(options.AddonFolder), options.LoopAnimations, options.ExtraSkins, options.TextureSizes, options.CollisionSizeLimit, options.StaticOnly);
+            options.StaticVariant, options.StaticResolution, options.SkyboxVariant, options.SkyboxResolution, options.SkyboxScale, options.CreatePlayermodels, options.Install, Location(options.GmodAddons), Location(options.AddonFolder), options.LoopAnimations, options.ExtraSkins, options.TextureSizes, options.HardEdges, options.CollisionSizeLimit, options.StaticOnly);
     }
 
     /// <summary>Stamps selected archives and companions by size and time, without walking an entire game.</summary>
@@ -220,6 +220,7 @@ public static class PortWorkflow
         Drop("model names", item => item.ModelNames, Built);
         Drop("collision size limit", item => item.CollisionSizeLimit, kind => kind is "native" or "static");
         Drop("texture sizes", item => item.TextureSizes, kind => kind is "materials" or "static_materials" or "skybox_materials");
+        Drop("hard edges", item => item.HardEdges, kind => kind == "native");
         Drop("addons folder", item => Location(item.GmodAddons), kind => kind == "install");
         Drop("addon folder", item => Location(item.AddonFolder), kind => kind == "install");
         Drop("replace existing files", item => item.ReplaceExisting, kind => kind == "install");
