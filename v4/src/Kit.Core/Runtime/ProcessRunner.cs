@@ -14,7 +14,7 @@ public sealed class ProcessRunner : IProcessRunner
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var timeout = new CancellationTokenSource(request.Timeout ?? Timeout.InfiniteTimeSpan);
+        using var timeout = new CancellationTokenSource();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
         using var process = new Process();
         process.StartInfo = new ProcessStartInfo(request.Executable)
@@ -34,8 +34,9 @@ public sealed class ProcessRunner : IProcessRunner
         var tail = new Queue<string>();
         var gate = new object();
         Exception? outputError = null;
-        var watch = Stopwatch.StartNew();
         await StartAsync(process, cancellationToken);
+        var watch = Stopwatch.StartNew();
+        if (request.Timeout is { } limit) timeout.CancelAfter(limit);
         using var cancel = linked.Token.Register(() =>
         {
             try
