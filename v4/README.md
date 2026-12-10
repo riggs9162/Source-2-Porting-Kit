@@ -100,6 +100,14 @@ changed or was interrupted, so one bad model never costs the others. Models you 
 join the project's existing ones, and a changed setting reruns only the stages that
 use it. Removing a model needs a new project folder.
 
+Projects share their work. A model or material another project already exported is
+reused instead of being read from the game again, and identical files, such as the
+same texture in several models and in the packaged addon, are stored once as hard
+links. Explorer counts each link in full, so judge the space used by the free space
+on the drive. **Storage cleanup** (under Models) frees what older projects still
+hold: replaced packages, compiler scratch, exports no project uses, and duplicate
+files.
+
 **Also build a static prop** adds a separate `<name>_static` model for anything with
 no physics or a single rigid body; ragdolls and other articulated models are left
 out. It compiles with `$staticprop`, bakes normal detail into its base textures and

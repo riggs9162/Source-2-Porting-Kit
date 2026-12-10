@@ -7,6 +7,7 @@ public sealed class PortingAddon : IAddon
     {
         context.Register<ITool>("materials", new MaterialPortTool());
         context.Register<ITool>("models", new ModelPortTool());
+        context.Register<ITool>("storage", new StorageCleanupTool());
         context.Register<ITool>("maps", new MapPortTool());
         context.Register<ITool>("textures", new TextureSetPortTool());
         context.Register<ITool>("particles", new ParticlePortTool());

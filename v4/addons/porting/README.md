@@ -27,6 +27,18 @@ export, `modelsrc/<model>/` with a `build.json` describing the sources,
 those payloads. A static variant keeps its sources in `modelsrc/<model>/static/`, and a skybox variant in
 `modelsrc/<model>/skybox/`.
 
+The tools pass `.state/addons/porting/shared/` as `SharedCache`. Extractions then live in
+`shared/extractions/<key>/`, keyed by the archive, resource, exporter and clip choice rather than the
+project, and isolated material exports in `shared/semantic-materials/`, so a model or material any
+project already exported is never read from the game again. Bump `NativeStages.ExtractionFormat` when an
+export change makes earlier extractions wrong. Finished generated files (extractions, material exports,
+payloads and the packaged addon) are hard-linked into `shared/store/<sha256>`, so identical bytes are kept
+once on disk. A hard link shares its bytes with every other name, so code must call `SharedFiles.Unshare`
+before writing a file in place; writing to a temporary file and moving it over the target is safe as it is.
+`modelsrc/` is never linked, so editing a source cannot change another project. The **Storage cleanup**
+tool removes replaced packages, compiler scratch and exports nothing uses, and links identical files in
+projects made before the cache existed.
+
 Particle ports write only functions and attributes listed in `Maps/Source1Particles.cs`, a catalogue read
 from the unpack tables in Garry's Mod's 64-bit `client.dll`. Source 1 ignores an unknown name without an
 error, so anything outside the catalogue is removed and named in the job's report.
