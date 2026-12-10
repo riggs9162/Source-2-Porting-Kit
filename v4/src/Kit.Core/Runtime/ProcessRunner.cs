@@ -35,7 +35,7 @@ public sealed class ProcessRunner : IProcessRunner
         var gate = new object();
         Exception? outputError = null;
         var watch = Stopwatch.StartNew();
-        process.Start();
+        await StartAsync(process, cancellationToken);
         using var cancel = linked.Token.Register(() =>
         {
             try
@@ -74,6 +74,33 @@ public sealed class ProcessRunner : IProcessRunner
         if (outputError is not null)
             throw new IOException("The process output consumer failed.", outputError);
         return new(process.ExitCode, watch.Elapsed, tail.ToArray());
+    }
+
+    /// <summary>Windows' ERROR_COMMITMENT_LIMIT: the paging file is too small to start another process.</summary>
+    private const int CommitmentLimit = 1455;
+
+    /// <summary>How long to wait before each further attempt to start a process Windows had no memory for.</summary>
+    private static readonly TimeSpan[] CommitmentRetries =
+        [TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10), TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(60)];
+
+    /// <summary>Starts a process, waiting and trying again while Windows has run out of memory to commit.</summary>
+    /// <remarks>Nothing has run when a start fails, so trying again is safe. The limit is usually brief, reached while
+    /// several compilers and exporters start side by side, so the retries stay silent; only a start that still fails
+    /// after every wait surfaces, with Windows' own message.</remarks>
+    private static async Task StartAsync(Process process, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                process.Start();
+                return;
+            }
+            catch (System.ComponentModel.Win32Exception exception) when (exception.NativeErrorCode == CommitmentLimit && attempt < CommitmentRetries.Length)
+            {
+                await Task.Delay(CommitmentRetries[attempt], cancellationToken);
+            }
+        }
     }
 
     private static async Task ReadAsync(StreamReader reader, Action<string> emit)
