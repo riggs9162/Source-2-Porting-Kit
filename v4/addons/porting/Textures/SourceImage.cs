@@ -36,6 +36,7 @@ public sealed class SourceImage(string mode, int width, int height, byte[] pixel
         if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
         var bytes = File.ReadAllBytes(path);
         if (Png.Matches(bytes)) return Png.Decode(bytes);
+        if (Jpeg.Matches(bytes)) return Jpeg.Decode(bytes);
         if (Tga.Matches(bytes)) return Tga.Decode(bytes);
         throw new TextureError($"Cannot identify image file: {path}");
     }
@@ -45,6 +46,7 @@ public sealed class SourceImage(string mode, int width, int height, byte[] pixel
     {
         var bytes = File.ReadAllBytes(path);
         if (Png.Matches(bytes)) return Png.Probe(bytes);
+        if (Jpeg.Matches(bytes)) return Jpeg.Probe(bytes);
         if (Tga.Matches(bytes)) return Tga.Probe(bytes);
         throw new TextureError($"Cannot identify image file: {path}");
     }
