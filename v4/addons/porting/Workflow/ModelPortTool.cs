@@ -81,6 +81,9 @@ public sealed class ModelPortTool : ITool
         return resolved ?? throw new InvalidDataException("Set a compiler game folder containing gameinfo.txt.");
     }
 
+    /// <summary>The folder every project shares extractions, material exports and stored files through.</summary>
+    public static string SharedCache(ToolContext context) => Path.Combine(context.Host.StateDirectory, "addons", "porting", "shared");
+
     /// <summary>An empty project folder resolves to one per namespace under the kit's state folder.</summary>
     /// <remarks>A project folder that is, holds or sits inside the addon folder resolves the same way, because editable
     /// sources must never land in the addon. The desktop remembers the last project folder, so this is a common slip.</remarks>
@@ -108,7 +111,7 @@ public sealed class ModelPortTool : ITool
             Resolution = Resolution(arguments.Text("resolution")), StaticVariant = arguments.Boolean("static_variant"), StaticResolution = Resolution(arguments.Text("static_resolution")),
             SkyboxVariant = arguments.Boolean("skybox_variant"), SkyboxResolution = Resolution(arguments.Text("skybox_resolution")), SkyboxScale = SkyboxScale(arguments),
             CreatePlayermodels = arguments.Boolean("create_playermodels"), AnimationCache = Path.Combine(context.Host.StateDirectory, "addons", "porting", "player_animations"),
-            CalibrationCache = Path.Combine(context.Host.StateDirectory, "addons", "porting", "compiler_calibration"),
+            CalibrationCache = Path.Combine(context.Host.StateDirectory, "addons", "porting", "compiler_calibration"), SharedCache = SharedCache(context),
             Install = arguments.Boolean("install") || arguments.Text("addon_folder").Length > 0, GmodAddons = arguments.Text("gmod_addons"), AddonFolder = arguments.Text("addon_folder"),
             ReplaceExisting = arguments.Boolean("replace_existing"),
             LoopAnimations = arguments.Text("loop_animations"), ExtraSkins = arguments.Text("extra_skins"),

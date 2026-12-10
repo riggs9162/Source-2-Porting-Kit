@@ -130,7 +130,7 @@ public static class AddonPackager
                         continue;
                     }
                     var target = Path.Combine(staging, relative);
-                    CopyInto(source, target);
+                    SharedFiles.LinkOrCopy(source, target);
                     if (Digest.File(target) != digest) throw new InvalidDataException($"Validated payload changed during packaging: {source}");
                     copied[name] = digest;
                     written.Add(target);

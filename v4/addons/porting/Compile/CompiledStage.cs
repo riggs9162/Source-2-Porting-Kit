@@ -110,6 +110,7 @@ public static class CompiledStage
     private static void Copy(string source, string target)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        SharedFiles.Unshare(target);
         File.Copy(source, target, true);
     }
 }

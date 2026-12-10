@@ -68,6 +68,7 @@ public static class Fmt
     {
         var directory = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+        SharedFiles.Unshare(path);
         File.WriteAllText(path, content, Utf8);
     }
 
@@ -75,6 +76,7 @@ public static class Fmt
     {
         var directory = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+        SharedFiles.Unshare(path, append);
         return new(path, append, Utf8) { NewLine = "\n" };
     }
 }

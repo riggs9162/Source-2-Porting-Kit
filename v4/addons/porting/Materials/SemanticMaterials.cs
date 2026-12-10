@@ -340,6 +340,27 @@ public static partial class SemanticMaterials
         }
     }
 
+    /// <summary>Moves a project's own verified export, keyed by <paramref name="legacySignature"/>, to <paramref name="target"/>.</summary>
+    private static bool Adopt(string legacyProject, string legacySignature, JsonObject identity, string resource, string target)
+    {
+        if (legacyProject.Length == 0 || legacySignature.Length == 0) return false;
+        var legacyIdentity = identity.DeepClone().AsObject();
+        legacyIdentity["source_signature"] = legacySignature;
+        var canonical = new StringBuilder();
+        Canonical(legacyIdentity, canonical);
+        var directory = Path.Combine(Path.GetFullPath(legacyProject), "semantic-materials", Digest.Text(canonical.ToString()));
+        if (VerifiedCache(directory, legacyIdentity, resource) is null) return false;
+        try
+        {
+            Directory.Move(directory, target);
+            return true;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>Removes only a verified owned temporary or cache directory beneath the project cache root.</summary>
     private static void Discard(string directory, string root)
     {
@@ -411,8 +432,11 @@ public static partial class SemanticMaterials
     }
 
     /// <summary>Returns a hash-verified exact VMAT export without touching the immutable raw model extraction.</summary>
+    /// <param name="project">The folder whose <c>semantic-materials</c> folder holds the exports.</param>
+    /// <param name="legacyProject">A project whose own export, made under <paramref name="legacySignature"/> before exports
+    /// were shared, is moved in when the shared one is missing and it still verifies. Empty never adopts.</param>
     public static async Task<(VmatEntry Entry, JsonObject Provenance, List<string> Files)> Resolve(string resource, string rawVmat, string rawRoot, string source, string project, string vrfExecutable,
-        string sourceSignature, string implementationSignature, PortContext context)
+        string sourceSignature, string implementationSignature, PortContext context, string legacyProject = "", string legacySignature = "")
     {
         context.Check();
         var selected = Resource(resource);
@@ -442,23 +466,32 @@ public static partial class SemanticMaterials
             var found = VerifiedCache(destination, identity, selected);
             if (found is not null) return found;
             var temporary = Path.Combine(cacheRoot, ".export-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(temporary);
             try
             {
-                foreach (var pack in archive ? [source, .. VrfExporter.GamePacks(source)] : new[] { source })
+                if (Adopt(legacyProject, legacySignature, identity, selected, temporary))
                 {
-                    var result = await PackReads.RunAsync(() => context.Processes.RunAsync(new ProcessRequest(vrfExecutable, Command(pack, selected, temporary), temporary), line => context.Log(line.Text), context.Token), context.Token);
-                    context.Check();
-                    if (Directory.EnumerateFiles(temporary, "*.vmat", SearchOption.AllDirectories).Any()) break;
-                    if (result.ExitCode != 0 && !archive) throw new InvalidDataException($"Isolated material export failed ({result.ExitCode}): {selected}");
+                    var adopted = Json.Load(Path.Combine(temporary, "manifest.json"));
+                    adopted["identity"] = identity.DeepClone();
+                    Fmt.WriteText(Path.Combine(temporary, "manifest.json"), adopted.ToJsonString(Json.Options) + "\n");
                 }
-                var proof = WriteDefaults(temporary, defaults);
-                var (_, files) = CacheFiles(temporary, selected, rawHash, archive);
-                var inventory = new JsonObject();
-                foreach (var path in files) inventory[RelativeTo(temporary, path)] = Digest.File(path);
-                var manifest = new JsonObject { ["identity"] = identity.DeepClone(), ["complete"] = true, ["builtin_defaults"] = proof, ["files"] = inventory };
-                context.Check();
-                Fmt.WriteText(Path.Combine(temporary, "manifest.json"), manifest.ToJsonString(Json.Options) + "\n");
+                else
+                {
+                    Directory.CreateDirectory(temporary);
+                    foreach (var pack in archive ? [source, .. VrfExporter.GamePacks(source)] : new[] { source })
+                    {
+                        var result = await PackReads.RunAsync(() => context.Processes.RunAsync(new ProcessRequest(vrfExecutable, Command(pack, selected, temporary), temporary), line => context.Log(line.Text), context.Token), context.Token);
+                        context.Check();
+                        if (Directory.EnumerateFiles(temporary, "*.vmat", SearchOption.AllDirectories).Any()) break;
+                        if (result.ExitCode != 0 && !archive) throw new InvalidDataException($"Isolated material export failed ({result.ExitCode}): {selected}");
+                    }
+                    var proof = WriteDefaults(temporary, defaults);
+                    var (_, files) = CacheFiles(temporary, selected, rawHash, archive);
+                    var inventory = new JsonObject();
+                    foreach (var path in files) inventory[RelativeTo(temporary, path)] = Digest.File(path);
+                    var manifest = new JsonObject { ["identity"] = identity.DeepClone(), ["complete"] = true, ["builtin_defaults"] = proof, ["files"] = inventory };
+                    context.Check();
+                    Fmt.WriteText(Path.Combine(temporary, "manifest.json"), manifest.ToJsonString(Json.Options) + "\n");
+                }
                 if (Directory.Exists(destination)) Discard(destination, cacheRoot);
                 Directory.Move(temporary, destination);
             }

@@ -401,6 +401,7 @@ public sealed class Vtf
     {
         var directory = System.IO.Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+        SharedFiles.Unshare(path);
         File.WriteAllBytes(path, Bake());
     }
 }

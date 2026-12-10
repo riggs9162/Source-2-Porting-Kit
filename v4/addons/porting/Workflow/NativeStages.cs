@@ -94,11 +94,34 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
         }
     }
 
-    /// <summary>Finds the selected render model without accidentally porting its companions.</summary>
-    private static string RenderSource(WorkflowOptions options, PortAsset asset)
+    /// <summary>Bump when a change to the export makes earlier shared extractions wrong, so every project exports again.</summary>
+    private const string ExtractionFormat = "extraction-1";
+
+    private string? exporter;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> extractions = new(StringComparer.Ordinal);
+
+    private string Exporter(WorkflowOptions options) => exporter ??= VrfExporter.ResolveExecutable(options.VrfExecutable, settings);
+
+    private static bool ExportsAnimations(WorkflowOptions options) => options.IncludeSourceAnimations || options.ModelType == "prop";
+
+    /// <summary>Where an asset's extraction lives: in the project, or shared by every project that ports the same resource.</summary>
+    /// <remarks>A shared extraction is keyed by the archive's files, the resource, the exporter and whether clips were
+    /// asked for, never by the project, so a model another project already extracted is not read from the game again.</remarks>
+    private string Extraction(WorkflowOptions options, PortAsset asset)
     {
-        if (!asset.CompiledInput) return asset.Source;
-        var extraction = WorkflowPaths.Extraction(options, asset);
+        if (options.SharedCache.Length == 0 || !asset.CompiledInput) return WorkflowPaths.Extraction(options, asset);
+        return extractions.GetOrAdd(asset.Key, _ =>
+        {
+            var key = Digest.Text($"{ExtractionFormat}\n{asset.Resource.ToLowerInvariant()}\n{ExportsAnimations(options)}\n{PortWorkflow.SourceStamp(asset, Exporter(options))}")[..16];
+            return Path.Combine(Path.GetFullPath(options.SharedCache), "extractions", key);
+        });
+    }
+
+    /// <summary>Finds the selected render model without accidentally porting its companions.</summary>
+    private string RenderSource(WorkflowOptions options, PortAsset asset) => asset.CompiledInput ? RenderSource(asset, Extraction(options, asset)) : asset.Source;
+
+    private static string RenderSource(PortAsset asset, string extraction)
+    {
         if (asset.Resource.Length > 0)
         {
             var expected = Path.Combine(extraction, "modelsrc", Path.ChangeExtension(asset.Resource, ".glb").Replace('/', Path.DirectorySeparatorChar));
@@ -109,7 +132,7 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
         return selected.Count == 1 ? selected[0] : throw new InvalidDataException($"Expected one exported render model for {asset.Relative}; found {selected.Count}");
     }
 
-    private static string ModelKind(WorkflowOptions options, PortAsset asset) =>
+    private string ModelKind(WorkflowOptions options, PortAsset asset) =>
         options.ModelType != "auto" ? options.ModelType : PropPort.ClassifyModel(RenderSource(options, asset));
 
     private static JsonObject Descriptor(string directory) => Json.Load(Path.Combine(directory, "build.json"));
@@ -140,27 +163,120 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
             VpkFilepaths = asset.Resource.Length > 0 ? [asset.Resource] : [], Threads = 1, IncludeAnimations = animations, ComposeAdditive = animations,
             NativeLodValidator = RagdollAppearance.ValidateNativeLodMesh
         };
-        var code = await PackReads.RunAsync(() => VrfExporter.RunExportAsync(VrfExporter.ResolveExecutable(options.VrfExecutable, settings), asset.Source, destination, export, context), context.Token);
+        var code = await PackReads.RunAsync(() => VrfExporter.RunExportAsync(Exporter(options), asset.Source, destination, export, context), context.Token);
         context.Check();
         if (code != 0) throw new InvalidDataException($"Source 2 Viewer exited with {code}");
     }
 
-    /// <summary>Exports one asset on its own, so an unrelated resource cannot block it.</summary>
+    /// <summary>Exports one asset into <paramref name="destination"/>, which must not exist yet.</summary>
     /// <remarks>Props always keep their authored clips. Ragdolls keep them only when requested, so an automatic export
     /// without clips is repeated with them once the model turns out to be an animated prop.</remarks>
-    public async Task<IReadOnlyList<string>> ExtractAsync(WorkflowOptions options, PortAsset asset, PortContext context)
+    private async Task ExportInto(WorkflowOptions options, PortAsset asset, string destination, PortContext context)
     {
-        var destination = WorkflowPaths.Extraction(options, asset);
-        if (Directory.Exists(destination)) Directory.Move(destination, $"{destination}-previous-{DateTime.UtcNow.Ticks}");
-        var animations = options.IncludeSourceAnimations || options.ModelType == "prop";
+        var animations = ExportsAnimations(options);
         await Export(options, asset, destination, animations, context);
-        if (!animations && ModelKind(options, asset) == "prop" && PropPort.IsSkinned(RenderSource(options, asset)))
+        var kind = options.ModelType != "auto" ? options.ModelType : PropPort.ClassifyModel(RenderSource(asset, destination));
+        if (!animations && kind == "prop" && PropPort.IsSkinned(RenderSource(asset, destination)))
         {
             context.Log("Animated prop detected; exporting again with its authored clips");
             Directory.Delete(destination, true);
             await Export(options, asset, destination, true, context);
         }
-        return Directory.GetFiles(destination, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal).ToList();
+    }
+
+    private static List<string> FilesUnder(string directory) => Directory.GetFiles(directory, "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal).ToList();
+
+    public Task<IReadOnlyList<string>> ExtractAsync(WorkflowOptions options, PortAsset asset, PortContext context) => ExtractAsync(options, asset, [], context);
+
+    /// <summary>Exports one asset on its own, so an unrelated resource cannot block it.</summary>
+    /// <remarks>The export lands in a temporary folder and replaces the previous one only once it is complete. A shared
+    /// extraction is reused when its recorded files still match. When it is missing, a verified extraction this project
+    /// made before the cache existed is moved in rather than read from the game again.</remarks>
+    public async Task<IReadOnlyList<string>> ExtractAsync(WorkflowOptions options, PortAsset asset, IReadOnlyCollection<string> previous, PortContext context)
+    {
+        var destination = Extraction(options, asset);
+        if (options.SharedCache.Length == 0)
+        {
+            var fresh = $"{destination}-export-{DateTime.UtcNow.Ticks}";
+            try
+            {
+                await ExportInto(options, asset, fresh, context);
+                if (Directory.Exists(destination)) Directory.Delete(destination, true);
+                Directory.Move(fresh, destination);
+            }
+            finally
+            {
+                if (Directory.Exists(fresh)) Directory.Delete(fresh, true);
+            }
+            return FilesUnder(destination);
+        }
+        return await PackReads.ExclusiveAsync(destination, async () =>
+        {
+            var manifest = destination + ".json";
+            if (SharedExtraction(destination, manifest) is { } reused)
+            {
+                context.Log("Reusing the extraction another port already made");
+                return reused;
+            }
+            var parent = Path.GetDirectoryName(destination)!;
+            Directory.CreateDirectory(parent);
+            var temporary = Path.Combine(parent, ".export-" + Guid.NewGuid().ToString("N")[..12]);
+            try
+            {
+                var legacy = WorkflowPaths.Extraction(options, asset);
+                if (!Adopt(legacy, previous, temporary)) await ExportInto(options, asset, temporary, context);
+                else context.Log("Moved this project's earlier extraction into the shared cache");
+                var inventory = new JsonObject();
+                foreach (var path in FilesUnder(temporary)) inventory[Path.GetRelativePath(temporary, path).Replace('\\', '/')] = Digest.File(path);
+                if (File.Exists(manifest)) File.Delete(manifest);
+                if (Directory.Exists(destination)) Directory.Delete(destination, true);
+                Directory.Move(temporary, destination);
+                Json.Save(manifest, new JsonObject { ["version"] = 1, ["source"] = asset.Source, ["resource"] = asset.Resource, ["files"] = inventory });
+            }
+            finally
+            {
+                if (Directory.Exists(temporary)) Directory.Delete(temporary, true);
+            }
+            return SharedExtraction(destination, manifest) ?? throw new InvalidDataException($"The shared extraction did not verify after export: {destination}");
+        }, context.Token);
+    }
+
+    /// <summary>The files of a complete shared extraction, or null unless every recorded file is there with its recorded bytes.</summary>
+    private static IReadOnlyList<string>? SharedExtraction(string directory, string manifest)
+    {
+        if (!File.Exists(manifest) || !Directory.Exists(directory)) return null;
+        try
+        {
+            var recorded = Json.Load(manifest).Get("files").Obj();
+            var files = FilesUnder(directory);
+            if (files.Count != recorded.Count) return null;
+            foreach (var path in files)
+                if (recorded.Get(Path.GetRelativePath(directory, path).Replace('\\', '/')).Str() != Digest.File(path)) return null;
+            return files;
+        }
+        catch (Exception exception) when (exception is IOException or InvalidDataException or KeyNotFoundException or System.Text.Json.JsonException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Moves a project's own earlier extraction to <paramref name="target"/> when every one of its files was
+    /// verified against the hashes its stage recorded.</summary>
+    private static bool Adopt(string legacy, IReadOnlyCollection<string> previous, string target)
+    {
+        if (previous.Count == 0 || !Directory.Exists(legacy) || !previous.All(path => WorkflowPaths.Within(path, legacy))) return false;
+        if (FilesUnder(legacy).Count != previous.Count) return false;
+        try
+        {
+            Directory.Move(legacy, target);
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        var parent = Path.GetDirectoryName(legacy);
+        if (parent is not null && !Directory.EnumerateFileSystemEntries(parent).Any()) Directory.Delete(parent);
+        return true;
     }
 
     /// <summary>Writes prop or ragdoll sources and keeps their complete conversion audit.</summary>
@@ -198,10 +314,10 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
         return [.. files, descriptor];
     }, context.Token);
 
-    private static string MaterialSources(WorkflowOptions options, PortAsset asset)
+    private string MaterialSources(WorkflowOptions options, PortAsset asset)
     {
         if (options.MaterialSource.Length > 0) return options.MaterialSource;
-        return asset.CompiledInput ? Path.Combine(WorkflowPaths.Extraction(options, asset), "materialsrc") : asset.MaterialRoot;
+        return asset.CompiledInput ? Path.Combine(Extraction(options, asset), "materialsrc") : asset.MaterialRoot;
     }
 
     private static List<(string Relative, string Path)> SelectMaterials(string root, JsonObject required)
@@ -261,7 +377,8 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
             ModelVariant.Static => overrides.StaticResolution ?? options.StaticResolution,
             _ => overrides.Resolution ?? options.Resolution
         };
-        var signature = compiled ? PortWorkflow.InputSignature(options, [asset]) : "";
+        var signature = compiled ? PortWorkflow.SourceStamp(asset, Exporter(options)) : "";
+        var legacySignature = compiled && options.SharedCache.Length > 0 ? PortWorkflow.InputSignature(options, [asset]) : "";
         (MaterialResult Result, MaterialOptions Options) BuildMaterial(VmatEntry entry, string target, (double U, double V) layerScale)
         {
             var cut = target.LastIndexOf('/');
@@ -290,8 +407,9 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
             if (compiled)
             {
                 List<string> sources;
-                (entry, provenance, sources) = await SemanticMaterials.Resolve(relative + ".vmat", path, root, asset.Source, WorkflowPaths.Project(options),
-                    VrfExporter.ResolveExecutable(options.VrfExecutable, settings), signature, MaterialsImplementation, context);
+                (entry, provenance, sources) = await SemanticMaterials.Resolve(relative + ".vmat", path, root, asset.Source,
+                    options.SharedCache.Length > 0 ? options.SharedCache : WorkflowPaths.Project(options), Exporter(options), signature, MaterialsImplementation, context,
+                    options.SharedCache.Length > 0 ? WorkflowPaths.Project(options) : "", legacySignature);
                 written.AddRange(sources);
             }
             else
@@ -364,6 +482,7 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
             if (originals.Contains(target) && !File.ReadAllBytes(target).AsSpan().SequenceEqual(content))
                 throw new InvalidDataException($"Compiler material alias replaces another source material: {token}");
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            SharedFiles.Unshare(target);
             File.WriteAllBytes(target, content);
             written.Add(target);
             result.Add(new JsonObject
@@ -405,6 +524,7 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
             {
                 var target = Path.Combine(payload, Path.GetRelativePath(game, source));
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                SharedFiles.Unshare(target);
                 File.Copy(source, target, true);
                 written.Add(target);
             }

@@ -398,6 +398,7 @@ public static class Textures
     {
         var directory = Path.GetDirectoryName(outputPath);
         if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+        SharedFiles.Unshare(outputPath);
         File.WriteAllBytes(outputPath, Png.Encode(pixels));
         return outputPath;
     }

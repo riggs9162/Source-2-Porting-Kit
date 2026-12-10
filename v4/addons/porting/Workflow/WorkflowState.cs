@@ -53,6 +53,11 @@ public sealed record WorkflowOptions
     /// <summary>Where compiler calibrations are kept for every project, so a new project reuses one measured for the same StudioMDL build. Empty keeps them per project only.</summary>
     public string CalibrationCache { get; init; } = "";
 
+    /// <summary>Where extractions, isolated material exports and the content store are shared by every project, so a
+    /// model or texture another project already ported is reused instead of read and stored again. Empty keeps
+    /// everything inside the project.</summary>
+    public string SharedCache { get; init; } = "";
+
     /// <summary>Sequence names to loop whatever their source says, one per line; <c>*</c> loops all of them.</summary>
     public string LoopAnimations { get; init; } = "";
 

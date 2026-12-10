@@ -10,6 +10,10 @@ public interface IWorkflowStages
     bool PlayerEligible(WorkflowOptions options, PortAsset asset);
     Task<IReadOnlyList<string>> CalibrateAsync(WorkflowOptions options, PortContext context);
     Task<IReadOnlyList<string>> ExtractAsync(WorkflowOptions options, PortAsset asset, PortContext context);
+
+    /// <summary>Extracts an asset, given the files of its last extraction that still match their recorded hashes.</summary>
+    /// <remarks>An implementation may adopt those files instead of reading the archive again.</remarks>
+    Task<IReadOnlyList<string>> ExtractAsync(WorkflowOptions options, PortAsset asset, IReadOnlyCollection<string> previous, PortContext context) => ExtractAsync(options, asset, context);
     Task<IReadOnlyList<string>> ConvertAsync(WorkflowOptions options, PortAsset asset, ModelVariant variant, PortContext context);
     Task<IReadOnlyList<string>> MaterialsAsync(WorkflowOptions options, PortAsset asset, ModelVariant variant, PortContext context);
     Task<IReadOnlyList<string>> CompileAsync(WorkflowOptions options, PortAsset asset, ModelVariant variant, PortContext context);
@@ -25,6 +29,9 @@ public static class WorkflowPaths
 
     public static string Sources(WorkflowOptions options, PortAsset asset) => Path.Combine(Project(options), "modelsrc", asset.Relative.Replace('/', Path.DirectorySeparatorChar));
     public static string Payload(WorkflowOptions options, PortAsset asset) => Path.Combine(Project(options), "staged", asset.Key, "addon");
+
+    /// <summary>The content store finished files are hard-linked into, or empty when the project keeps its own copies.</summary>
+    public static string Store(WorkflowOptions options) => options.SharedCache.Length == 0 ? "" : Path.Combine(Path.GetFullPath(options.SharedCache), "store");
 
     /// <summary>Whether a path is the root or lies beneath it, ignoring case as Windows does.</summary>
     public static bool Within(string path, string root)
@@ -92,11 +99,7 @@ public static class PortWorkflow
             files.Add(asset.Source);
             var directory = Path.GetDirectoryName(asset.Source) ?? "";
             var stem = Path.GetFileNameWithoutExtension(asset.Source);
-            if (Path.GetExtension(asset.Source).Equals(".vpk", StringComparison.OrdinalIgnoreCase))
-            {
-                var prefix = stem.EndsWith("_dir", StringComparison.OrdinalIgnoreCase) ? stem[..^4] : stem;
-                files.UnionWith(Directory.EnumerateFiles(directory, prefix + "_*.vpk").Where(path => char.IsAsciiDigit(Path.GetFileName(path)[prefix.Length + 1])));
-            }
+            if (Path.GetExtension(asset.Source).Equals(".vpk", StringComparison.OrdinalIgnoreCase)) files.UnionWith(PackParts(asset.Source));
             else if (!asset.CompiledInput)
             {
                 files.UnionWith(Directory.EnumerateFiles(directory, stem + ".*"));
@@ -114,13 +117,41 @@ public static class PortWorkflow
             files.UnionWith(Directory.EnumerateFiles(Path.GetDirectoryName(Path.GetFullPath(executable)) ?? "", "*.dll"));
         }
         if (Studiomdl.ResolveGameArgument(options.Game) is { } game && File.Exists(Path.Combine(game, "gameinfo.txt"))) files.Add(Path.Combine(game, "gameinfo.txt"));
-        var text = new StringBuilder(Identity(options)).Append('\n');
+        return Stamp(Identity(options), files);
+    }
+
+    /// <summary>The numbered archives a <c>_dir.vpk</c> keeps its data in.</summary>
+    private static IEnumerable<string> PackParts(string pack)
+    {
+        var stem = Path.GetFileNameWithoutExtension(pack);
+        var prefix = stem.EndsWith("_dir", StringComparison.OrdinalIgnoreCase) ? stem[..^4] : stem;
+        return Directory.EnumerateFiles(Path.GetDirectoryName(pack) ?? "", prefix + "_*.vpk").Where(path => char.IsAsciiDigit(Path.GetFileName(path)[prefix.Length + 1]));
+    }
+
+    private static string Stamp(string heading, IEnumerable<string> files)
+    {
+        var text = new StringBuilder(heading).Append('\n');
         foreach (var path in files)
         {
             var info = new FileInfo(path);
             text.Append($"{path}|{info.Length}|{info.LastWriteTimeUtc.Ticks}\n");
         }
         return Digest.Text(text.ToString());
+    }
+
+    /// <summary>Stamps what a compiled asset's extraction and isolated material exports are read from: its archive or
+    /// file, and the exporter. Unlike <see cref="InputSignature"/> it leaves out the project and every setting, so every
+    /// project porting the same resource with the same exporter can share one export.</summary>
+    public static string SourceStamp(PortAsset asset, string exporter)
+    {
+        var files = new SortedSet<string>(StringComparer.OrdinalIgnoreCase) { asset.Source };
+        if (Path.GetExtension(asset.Source).Equals(".vpk", StringComparison.OrdinalIgnoreCase)) files.UnionWith(PackParts(asset.Source));
+        if (File.Exists(exporter))
+        {
+            files.Add(Path.GetFullPath(exporter));
+            files.UnionWith(Directory.EnumerateFiles(Path.GetDirectoryName(Path.GetFullPath(exporter)) ?? "", "*.dll"));
+        }
+        return Stamp("source", files);
     }
 
     /// <summary>Whether a model is listed as shipping only its static prop and nothing else needs its regular model.</summary>
@@ -273,6 +304,7 @@ public static class PortWorkflow
         Validate(options, assets);
         var project = WorkflowPaths.Project(options);
         Directory.CreateDirectory(project);
+        if (!planOnly) SharedProjects.Register(options.SharedCache, project);
         FileStream gate;
         try
         {
@@ -396,6 +428,19 @@ public static class PortWorkflow
         run.Context.Check();
     }
 
+    /// <summary>Hard-links a finished stage's generated files into the shared store, so identical bytes are kept once.</summary>
+    /// <remarks>Only generated folders take part: extractions, isolated material exports, model payloads and the packaged
+    /// addon. Editable sources in <c>modelsrc</c> stay private, so editing one can never change another project.</remarks>
+    private static void Share(WorkflowOptions options, Dictionary<string, string> outputs)
+    {
+        var store = WorkflowPaths.Store(options);
+        if (store.Length == 0) return;
+        var project = WorkflowPaths.Project(options);
+        string[] roots = [.. new[] { "staged", "extracted", "semantic-materials", "addon" }.Select(folder => Path.Combine(project, folder)), Path.GetFullPath(options.SharedCache)];
+        foreach (var (path, digest) in outputs)
+            if (roots.Any(root => WorkflowPaths.Within(path, root)) && !WorkflowPaths.Within(path, store)) SharedFiles.Intern(store, path, digest);
+    }
+
     private static async Task RunStage((string Key, string Kind, PortAsset? Asset, string[] Dependencies) stage, StageRun run)
     {
         var (state, options, assets, stages, context) = (run.State, run.Options, run.Assets, run.Stages, run.Context);
@@ -404,9 +449,12 @@ public static class PortWorkflow
         var code = StageSignature(kind);
         var cacheDependencies = kind == "package" ? state.Tasks.Keys.Where(name => name is not ("package" or "install")).ToArray() : dependencies;
         var dependencySignature = DependencySignature(state, cacheDependencies);
-        var reusable = record.Status == "success" && record.Outputs.Count > 0 && record.ConverterSignature == code &&
-            (cacheDependencies.Length == 0 || record.DependencySignature == dependencySignature) &&
+        var current = record.Status == "success" && record.Outputs.Count > 0 && record.ConverterSignature == code &&
+            (cacheDependencies.Length == 0 || record.DependencySignature == dependencySignature);
+        var intact = (current || kind == "extract") && record.Status == "success" && record.Outputs.Count > 0 &&
             record.Outputs.All(pair => File.Exists(pair.Key) && Digest.File(pair.Key) == pair.Value);
+        var reusable = current && intact;
+        IReadOnlyCollection<string> previous = kind == "extract" && intact ? [.. record.Outputs.Keys] : [];
         if (kind == "package" && state.Tasks.Any(pair => pair.Key is not ("package" or "install") && pair.Value.Rerun)) reusable = false;
         if (reusable && !dependencies.Any(name => state.Tasks[name].Rerun))
         {
@@ -466,7 +514,7 @@ public static class PortWorkflow
             IReadOnlyList<string> outputs = kind switch
             {
                 "calibrate" => await stages.CalibrateAsync(options, scoped),
-                "extract" => await stages.ExtractAsync(options, asset!, scoped),
+                "extract" => await stages.ExtractAsync(options, asset!, previous, scoped),
                 "native" => await stages.ConvertAsync(options, asset!, ModelVariant.Regular, scoped),
                 "materials" => await stages.MaterialsAsync(options, asset!, ModelVariant.Regular, scoped),
                 "compile" => await stages.CompileAsync(options, asset!, ModelVariant.Regular, scoped),
@@ -487,6 +535,7 @@ public static class PortWorkflow
             record.ConverterSignature = code;
             record.DependencySignature = dependencySignature;
             record.Outputs = outputs.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).ToDictionary(path => path, Digest.File);
+            Share(options, record.Outputs);
         }
         catch (OperationCanceledException) when (context.Token.IsCancellationRequested)
         {

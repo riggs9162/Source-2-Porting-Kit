@@ -124,7 +124,7 @@ public sealed partial class MapPortTool : ITool
             IncludeSourceAnimations = true, EmitNormal = true, FoliageSway = true, Resolution = resolution, StaticVariant = true, StaticResolution = resolution,
             SkyboxVariant = false, CollisionSizeLimit = ModelPortTool.CollisionSizeLimit(arguments.Text("collision_size_limit")), ModelNames = string.Join(Environment.NewLine, shortNames.Select(pair => $"{pair.Key}_c={pair.Value}")),
             StaticOnly = StaticOnlyLines(placedOnly), AnimationCache = Path.Combine(context.Host.StateDirectory, "addons", "porting", "player_animations"),
-            CalibrationCache = Path.Combine(context.Host.StateDirectory, "addons", "porting", "compiler_calibration")
+            CalibrationCache = Path.Combine(context.Host.StateDirectory, "addons", "porting", "compiler_calibration"), SharedCache = ModelPortTool.SharedCache(context)
         };
         var parallel = int.TryParse(arguments.Text("parallel"), out var count) ? Math.Clamp(count, 1, 16) : 3;
         var status = "reused";
