@@ -120,7 +120,7 @@ distribution.
 
 `porting/models` ports whole models with their materials, `porting/materials`
 ports brush materials alone, and `porting/textures` builds materials from a folder of
-loose PNG or TGA textures grouped by filename (`scan_only` previews the grouping).
+loose PNG, TGA or JPEG textures grouped by filename (`scan_only` previews the grouping).
 Both are long jobs, so use `submit` and poll. Put the inputs in a JSON file; `sources`
 takes one entry per line:
 

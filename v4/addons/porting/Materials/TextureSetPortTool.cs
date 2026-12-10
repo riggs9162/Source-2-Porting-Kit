@@ -15,7 +15,7 @@ namespace PortingKit.Addons.Porting;
 public sealed class TextureSetPortTool : ITool
 {
     public ToolDefinition Definition { get; } = new("Texture set port", "Materials",
-        "Builds VMT and VTF materials from a folder of loose PNG or TGA textures, grouping files such as body_color, body_normal and body_roughness into one material.",
+        "Builds VMT and VTF materials from a folder of loose PNG, TGA or JPEG textures, grouping files such as body_color, body_normal and body_roughness into one material.",
         [
             new("source", "Texture folder", ParameterKind.Directory, Required: true, Description: "Holds the loose textures, for example a Substance Painter export."),
             new("output", "Output folder", ParameterKind.Directory, Required: true, Description: "Receives the materials tree."),
@@ -43,7 +43,7 @@ public sealed class TextureSetPortTool : ITool
         var port = new PortContext(context.Host.Processes, (message, level) => context.Log(message, level == LogLevel.Info ? LogLevel.Debug : level), cancellationToken);
 
         var found = TextureSets.Scan(source, arguments.Boolean("subfolders"));
-        if (found.Count == 0) throw new InvalidDataException($"No PNG or TGA textures found in {source}");
+        if (found.Count == 0) throw new InvalidDataException($"No PNG, TGA or JPEG textures found in {source}");
         var sets = found.Where(set => filter.Length == 0 || set.Key.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToList();
         context.Log($"{sets.Count} texture set(s) from {sets.Sum(set => set.Files.Count)} file(s)");
         var report = new JsonArray();

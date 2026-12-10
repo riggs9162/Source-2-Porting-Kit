@@ -49,7 +49,7 @@ public sealed class TextureSet(string key, string name, string directory)
 
 /// <summary>Groups a folder of loose PBR textures into material sets by filename.</summary>
 /// <remarks>
-/// <para>Substance exports, marketplace packs and hand-edited Source 2 textures arrive as PNGs whose only structure is their names, such
+/// <para>Substance exports, marketplace packs and hand-edited Source 2 textures arrive as PNG, TGA or JPEG files whose only structure is their names, such
 /// as <c>crate_01_BaseColor.png</c> beside <c>crate_01_Normal.png</c>. A stem is split on <c>_</c>, <c>-</c>, <c>.</c> and space, and
 /// role and noise words are dropped to leave the asset key, so both of those reduce to <c>crate_01</c> and group. Grouping is per
 /// folder, so two folders can each hold a <c>crate_01</c> without one stealing the other's normal map.</para>
@@ -66,7 +66,7 @@ public static partial class TextureSets
     public static readonly string[] Roles = ["color", "normal", "ao", "roughness", "metallic", "selfillum", "heightmap", "translucency"];
 
     /// <summary>Image formats the texture decoders read.</summary>
-    public static readonly string[] Extensions = [".png", ".tga"];
+    public static readonly string[] Extensions = [".png", ".tga", ".jpg", ".jpeg"];
 
     private static readonly Dictionary<string, string[]> RoleTokens = new()
     {

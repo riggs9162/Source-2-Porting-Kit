@@ -13,7 +13,7 @@ still needs setting up, and the latest jobs. The sidebar groups the tools under
 - **Maps > Map port** turns a compiled Source 2 map into one VMF and the addon it needs.
 - **Models > Model port** turns Source 2 models into a compiled, verified addon.
 - **Materials > Material port** ports brush materials on their own.
-- **Materials > Texture set port** builds materials from loose PNG or TGA textures.
+- **Materials > Texture set port** builds materials from loose PNG, TGA or JPEG textures.
 - **Materials > Hotspot editor** edits trim-sheet regions.
 - **Sounds > Soundscape port** ports soundscapes with their sound events and sounds.
 - **Sounds > Sound port** ports sounds on their own: loops as looped WAV, the rest as Ogg Vorbis.
