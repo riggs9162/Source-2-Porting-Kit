@@ -29,6 +29,22 @@ public static class AddonPackager
         return backup;
     }
 
+    /// <summary>Deletes the packages newer ones replaced, which earlier versions kept forever. A package something still
+    /// holds open stays, and the next package tries again.</summary>
+    private static void DiscardBackups(string project)
+    {
+        foreach (var backup in Directory.EnumerateDirectories(project, "addon-previous-*"))
+        {
+            try
+            {
+                Directory.Delete(backup, true);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+    }
+
     /// <summary>Removes only the uniquely named temporary tree this transaction created.</summary>
     private static void DiscardStaging(string path, string parent, string prefix)
     {
@@ -152,6 +168,7 @@ public static class AddonPackager
             };
             context.Check();
             ReplaceDirectory(staging, addon, project);
+            DiscardBackups(project);
             var manifestPath = Path.Combine(project, "addon-manifest.json");
             Json.Save(manifestPath, manifest);
             return [.. written.Select(path => Path.Combine(addon, Path.GetRelativePath(staging, path))), manifestPath];
