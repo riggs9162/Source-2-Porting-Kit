@@ -17,6 +17,7 @@ public sealed class ModelPortTool : ITool
             new("model_type", "Model type", ParameterKind.Choice, "auto", Description: "Auto makes jointed characters ragdolls and everything else a prop.", Choices: ["auto", "prop", "ragdoll"]),
             new("include_animations", "Include source animations", ParameterKind.Boolean, "true"),
             new("animation_list", "Source animations to include", ParameterKind.Lines, Description: "Optional. Clip names to export with the model, one per line, for a model with too many clips to take them all. Leave empty for every clip. Only used when source animations are included."),
+            new("source_script", "Source script", ParameterKind.Lines, Description: "Optional. A program on the first line and its arguments on the lines after, run on each model's written sources before they compile, with the sources folder added as the last argument. For changes the port cannot make itself, such as sequences built from the exported clips. It runs again whenever the model compiles again, so it must leave sources it already changed as they are."),
             new("resolution", "Maximum texture size", ParameterKind.Choice, "half", Choices: Resolutions),
             new("emit_normal", "Ship normal maps", ParameterKind.Boolean, "true"),
             new("model_normals", "Model normal maps and Phong masks", ParameterKind.Choice, "full", Description: "Compression breaks highlights and reflections into square blocks. Full stays uncompressed at full size. Half stays uncompressed at half size, a quarter of that space and the same as compressed. Compressed is the smallest and brings the blocks back.", Choices: ["full", "half", "compressed"]),
@@ -115,7 +116,7 @@ public sealed class ModelPortTool : ITool
             CalibrationCache = Path.Combine(context.Host.StateDirectory, "addons", "porting", "compiler_calibration"), SharedCache = SharedCache(context),
             Install = arguments.Boolean("install") || arguments.Text("addon_folder").Length > 0, GmodAddons = arguments.Text("gmod_addons"), AddonFolder = arguments.Text("addon_folder"),
             ReplaceExisting = arguments.Boolean("replace_existing"),
-            LoopAnimations = arguments.Text("loop_animations"), AnimationList = arguments.Text("animation_list"), ExtraSkins = arguments.Text("extra_skins"),
+            LoopAnimations = arguments.Text("loop_animations"), AnimationList = arguments.Text("animation_list"), SourceScript = arguments.Text("source_script"), ExtraSkins = arguments.Text("extra_skins"),
             TextureSizes = arguments.Text("texture_sizes"), HardEdges = arguments.Text("hard_edges"), CollisionSizeLimit = CollisionSizeLimit(arguments.Text("collision_size_limit"))
         };
         var port = new PortContext(context.Host.Processes, (message, level) => context.Log(message, level), cancellationToken);

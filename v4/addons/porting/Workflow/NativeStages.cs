@@ -499,6 +499,17 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
         return result;
     }
 
+    /// <summary>Runs the source script, if one is set, on a model's sources, failing the compile when it fails.</summary>
+    private static async Task RunSourceScriptAsync(WorkflowOptions options, string destination, PortContext context)
+    {
+        var lines = KeyValues.Lines(options.SourceScript).Select(line => line.Trim()).Where(line => line.Length > 0).ToList();
+        if (lines.Count == 0) return;
+        var arguments = lines.Skip(1).Append(destination).ToList();
+        context.Log($"source script: {lines[0]} {string.Join(' ', arguments)}");
+        var result = await context.Processes.RunAsync(new(lines[0], arguments, destination), line => context.Log(line.Text, line.IsError ? LogLevel.Warning : LogLevel.Info), context.Token);
+        if (result.ExitCode != 0) throw new InvalidDataException($"The source script exited with {result.ExitCode}: {lines[0]}");
+    }
+
     /// <summary>Compiles, checks and stages exactly this model's runtime files.</summary>
     public async Task<IReadOnlyList<string>> CompileAsync(WorkflowOptions options, PortAsset asset, ModelVariant variant, PortContext context)
     {
@@ -509,6 +520,7 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
         var written = new List<string>();
         var physicsAudits = new JsonArray();
         var modelAudits = new JsonArray();
+        if (variant == ModelVariant.Regular) await RunSourceScriptAsync(options, destination, context);
         foreach (var name in descriptor.Get("qcs").Arr())
         {
             var qc = name.Str();

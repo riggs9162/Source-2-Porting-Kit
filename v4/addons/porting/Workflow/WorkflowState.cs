@@ -64,6 +64,9 @@ public sealed record WorkflowOptions
     /// <summary>Clip names to export, one per line; empty exports every clip.</summary>
     public string AnimationList { get; init; } = "";
 
+    /// <summary>A program and its arguments, one per line, run on each model's sources before they compile.</summary>
+    public string SourceScript { get; init; } = "";
+
     /// <summary>Skins to add to named props, one <c>model: skin, skin</c> line per model.</summary>
     public string ExtraSkins { get; init; } = "";
 

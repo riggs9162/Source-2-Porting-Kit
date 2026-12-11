@@ -87,7 +87,7 @@ public static class PortWorkflow
     {
         return string.Join('|', options.Sources, Location(options.Project), options.Namespace, options.ModelType, Location(options.MaterialSource),
             Location(options.VrfExecutable), Location(options.Compiler), Location(options.Game), options.IncludeSourceAnimations, options.EmitNormal, options.ModelNormals, options.FoliageSway, options.Resolution,
-            options.StaticVariant, options.StaticResolution, options.SkyboxVariant, options.SkyboxResolution, options.SkyboxScale, options.CreatePlayermodels, options.Install, Location(options.GmodAddons), Location(options.AddonFolder), options.LoopAnimations, options.AnimationList, options.ExtraSkins, options.TextureSizes, options.HardEdges, options.CollisionSizeLimit, options.StaticOnly);
+            options.StaticVariant, options.StaticResolution, options.SkyboxVariant, options.SkyboxResolution, options.SkyboxScale, options.CreatePlayermodels, options.Install, Location(options.GmodAddons), Location(options.AddonFolder), options.LoopAnimations, options.AnimationList, options.SourceScript, options.ExtraSkins, options.TextureSizes, options.HardEdges, options.CollisionSizeLimit, options.StaticOnly);
     }
 
     /// <summary>Stamps selected archives and companions by size and time, without walking an entire game.</summary>
@@ -238,6 +238,7 @@ public static class PortWorkflow
         Drop("material folder", item => Location(item.MaterialSource), Built);
         Drop("source animations", item => item.IncludeSourceAnimations, Built);
         Drop("animation list", item => item.AnimationList, _ => true);
+        Drop("source script", item => item.SourceScript, kind => kind == "compile");
         Drop("studiomdl", item => Location(item.Compiler), Built);
         Drop("compiler game folder", item => Location(item.Game), Built);
         Drop("texture size", item => item.Resolution, kind => kind == "materials");
