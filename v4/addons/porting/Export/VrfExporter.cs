@@ -31,6 +31,9 @@ public sealed record VrfExportOptions
     /// the switch is what keeps the skin skeleton in the glTF.</summary>
     public bool IncludeAnimations { get; init; } = true;
 
+    /// <summary>With animations included, only these clips are exported; empty exports every clip.</summary>
+    public IReadOnlyList<string> AnimationList { get; init; } = [];
+
     /// <summary>Bakes additive clips over the bind pose. The fidelity sidecar records it because later stages refuse
     /// delta clips that were not composed.</summary>
     public bool ComposeAdditive { get; init; }
@@ -238,6 +241,7 @@ public static partial class VrfExporter
             if (options.GltfFormat is not ("gltf" or "glb")) throw new VrfRunnerException($"gltf_format must be 'gltf' or 'glb' (got {PathText.Repr(options.GltfFormat)})");
             arguments.AddRange(["--gltf_export_format", options.GltfFormat, "--gltf_export_materials", "--gltf_export_extras", "--gltf_export_animations"]);
             if (!options.IncludeAnimations) arguments.AddRange(["--gltf_animation_list", BindOnlyClip]);
+            else if (options.AnimationList.Count > 0) arguments.AddRange(["--gltf_animation_list", string.Join(',', options.AnimationList)]);
             if (options.ComposeAdditive) arguments.Add("--gltf_compose_additive");
         }
         arguments.AddRange(["--threads", Fmt.Int(options.Threads), "-e", options.Mode == "models" ? "vmdl_c,vmat_c,vtex_c" : "vmat_c,vtex_c"]);

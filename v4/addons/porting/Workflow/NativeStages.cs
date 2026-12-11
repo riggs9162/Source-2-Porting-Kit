@@ -104,6 +104,10 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
 
     private static bool ExportsAnimations(WorkflowOptions options) => options.IncludeSourceAnimations || options.ModelType == "prop";
 
+    /// <summary>The clip names the animation list asks for, in order, without blanks or repeats.</summary>
+    private static List<string> AnimationNames(WorkflowOptions options) =>
+        KeyValues.Lines(options.AnimationList).Select(line => line.Trim()).Where(line => line.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+
     /// <summary>Where an asset's extraction lives: in the project, or shared by every project that ports the same resource.</summary>
     /// <remarks>A shared extraction is keyed by the archive's files, the resource, the exporter and whether clips were
     /// asked for, never by the project, so a model another project already extracted is not read from the game again.</remarks>
@@ -112,7 +116,8 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
         if (options.SharedCache.Length == 0 || !asset.CompiledInput) return WorkflowPaths.Extraction(options, asset);
         return extractions.GetOrAdd(asset.Key, _ =>
         {
-            var key = Digest.Text($"{ExtractionFormat}\n{asset.Resource.ToLowerInvariant()}\n{ExportsAnimations(options)}\n{PortWorkflow.SourceStamp(asset, Exporter(options))}")[..16];
+            var clips = ExportsAnimations(options) && AnimationNames(options).Count > 0 ? "\n" + string.Join(',', AnimationNames(options)) : "";
+            var key = Digest.Text($"{ExtractionFormat}\n{asset.Resource.ToLowerInvariant()}\n{ExportsAnimations(options)}\n{PortWorkflow.SourceStamp(asset, Exporter(options))}{clips}")[..16];
             return Path.Combine(Path.GetFullPath(options.SharedCache), "extractions", key);
         });
     }
@@ -161,6 +166,7 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
         var export = new VrfExportOptions
         {
             VpkFilepaths = asset.Resource.Length > 0 ? [asset.Resource] : [], Threads = 1, IncludeAnimations = animations, ComposeAdditive = animations,
+            AnimationList = animations ? AnimationNames(options) : [],
             NativeLodValidator = RagdollAppearance.ValidateNativeLodMesh
         };
         var code = await PackReads.RunAsync(() => VrfExporter.RunExportAsync(Exporter(options), asset.Source, destination, export, context), context.Token);
