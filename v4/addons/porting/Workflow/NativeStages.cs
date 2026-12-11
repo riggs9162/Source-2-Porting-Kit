@@ -499,15 +499,43 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
         return result;
     }
 
-    /// <summary>Runs the source script, if one is set, on a model's sources, failing the compile when it fails.</summary>
-    private static async Task RunSourceScriptAsync(WorkflowOptions options, string destination, PortContext context)
+    /// <summary>The source script's command and arguments, one per line, without blank lines.</summary>
+    public static List<string> SourceScriptLines(WorkflowOptions options) =>
+        KeyValues.Lines(options.SourceScript).Select(line => line.Trim()).Where(line => line.Length > 0).ToList();
+
+    /// <summary>Copies a model's sources into the folder the source script works on, skipping files already there unchanged.</summary>
+    /// <remarks>The script never edits the converter's own files, so a resume still finds them intact and does not
+    /// convert the model again. A file the script changed differs from its source and is copied back before each run.</remarks>
+    private static string MirrorSources(string destination)
     {
-        var lines = KeyValues.Lines(options.SourceScript).Select(line => line.Trim()).Where(line => line.Length > 0).ToList();
-        if (lines.Count == 0) return;
-        var arguments = lines.Skip(1).Append(destination).ToList();
+        var work = destination + "_scripted";
+        foreach (var source in Directory.EnumerateFiles(destination, "*", SearchOption.AllDirectories))
+        {
+            var relative = Path.GetRelativePath(destination, source);
+            if (relative.StartsWith("compiler-backups", StringComparison.OrdinalIgnoreCase)) continue;
+            var target = Path.Combine(work, relative);
+            var from = new FileInfo(source);
+            var to = new FileInfo(target);
+            if (to.Exists && to.Length == from.Length && to.LastWriteTimeUtc == from.LastWriteTimeUtc) continue;
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(source, target, true);
+            File.SetLastWriteTimeUtc(target, from.LastWriteTimeUtc);
+        }
+        return work;
+    }
+
+    /// <summary>Runs the source script, if one is set, on a copy of a model's sources, failing the compile when it fails.</summary>
+    /// <returns>The folder to compile from: the script's copy, or the sources themselves when no script is set.</returns>
+    private static async Task<string> RunSourceScriptAsync(WorkflowOptions options, string destination, PortContext context)
+    {
+        var lines = SourceScriptLines(options);
+        if (lines.Count == 0) return destination;
+        var work = MirrorSources(destination);
+        var arguments = lines.Skip(1).Append(work).ToList();
         context.Log($"source script: {lines[0]} {string.Join(' ', arguments)}");
-        var result = await context.Processes.RunAsync(new(lines[0], arguments, destination), line => context.Log(line.Text, line.IsError ? LogLevel.Warning : LogLevel.Info), context.Token);
+        var result = await context.Processes.RunAsync(new(lines[0], arguments, work), line => context.Log(line.Text, line.IsError ? LogLevel.Warning : LogLevel.Info), context.Token);
         if (result.ExitCode != 0) throw new InvalidDataException($"The source script exited with {result.ExitCode}: {lines[0]}");
+        return work;
     }
 
     /// <summary>Compiles, checks and stages exactly this model's runtime files.</summary>
@@ -520,10 +548,10 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
         var written = new List<string>();
         var physicsAudits = new JsonArray();
         var modelAudits = new JsonArray();
-        if (variant == ModelVariant.Regular) await RunSourceScriptAsync(options, destination, context);
+        var work = variant == ModelVariant.Regular ? await RunSourceScriptAsync(options, destination, context) : destination;
         foreach (var name in descriptor.Get("qcs").Arr())
         {
-            var qc = name.Str();
+            var qc = Path.Combine(work, Path.GetRelativePath(destination, name.Str()));
             if (!await Studiomdl.CompileQcAsync(qc, options.Compiler, game, context))
             {
                 context.Check();

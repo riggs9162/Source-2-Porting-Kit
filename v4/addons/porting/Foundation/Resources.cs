@@ -112,12 +112,24 @@ public static partial class Resources
 }
 
 /// <summary>Hashes large assets without loading them into memory.</summary>
+/// <remarks>A file's hash is remembered with its size and write time for as long as the backend runs, so a resume
+/// that checks gigabytes of unchanged stage outputs reads none of them again.</remarks>
 public static class Digest
 {
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (long Length, DateTime Written, string Hash)> Known =
+        new(StringComparer.OrdinalIgnoreCase);
+
     public static string File(string path)
     {
-        using var stream = System.IO.File.OpenRead(path);
-        return Convert.ToHexStringLower(SHA256.HashData(stream));
+        var info = new FileInfo(path);
+        var full = info.FullName;
+        if (info.Exists && Known.TryGetValue(full, out var known) && known.Length == info.Length && known.Written == info.LastWriteTimeUtc) return known.Hash;
+        string hash;
+        using (var stream = System.IO.File.OpenRead(path)) hash = Convert.ToHexStringLower(SHA256.HashData(stream));
+        var before = (info.Length, info.LastWriteTimeUtc);
+        info.Refresh();
+        if (info.Exists && before == (info.Length, info.LastWriteTimeUtc)) Known[full] = (info.Length, info.LastWriteTimeUtc, hash);
+        return hash;
     }
 
     public static string Text(string value) => Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(value)));

@@ -151,11 +151,13 @@ from a prop's default materials. `texture_sizes` takes `model: size` or
 `model: size, static size` or `model: size, static size, skybox size` lines that
 override the texture caps for one model. `animation_list` limits the exported clips to the
 names it lists, one per line. `source_script` takes a program on its first line and its
-arguments on the lines after; it runs on each model's written sources before they compile,
-with the sources folder added as the last argument, so a script can add sequences built
-from the exported clips while the compile keeps its own finishing passes (physics, LOD
-vertices). It runs again on every recompile, so it must leave sources it already changed
-as they are; changing it recompiles only. A job that
+arguments on the lines after; it runs before each model compiles, on a copy of its written
+sources in a `_scripted` folder beside them, with that folder added as the last argument,
+so a script can add sequences built from the exported clips while the compile keeps its own
+finishing passes (physics, LOD vertices). The converter's own files are never edited, so a
+resume does not convert the model again. Files the script changed are copied back fresh
+before each run, but files it only added stay, so it must cope with finding its own earlier
+output. Changing the setting, or any file it names (the script itself), recompiles only. A job that
 ends failed may still have produced a package: `project/port-report.md` lists each
 stage, and `project/addon/` holds every model that passed. A failed stage for one
 model never blocks the others, so read the report as well as the job status.

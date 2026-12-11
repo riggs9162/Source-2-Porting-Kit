@@ -263,6 +263,14 @@ public static class PortWorkflow
                 saved.Tasks.Remove(key);
     }
 
+    /// <summary>Hashes the files the source script names, so editing the script recompiles without converting again.</summary>
+    private static string ScriptSignature(WorkflowOptions options)
+    {
+        var text = new StringBuilder();
+        foreach (var part in NativeStages.SourceScriptLines(options).Where(File.Exists)) text.Append(part).Append('|').Append(Digest.File(part)).Append('\n');
+        return text.Length == 0 ? "" : "script|" + Digest.Text(text.ToString());
+    }
+
     private static bool InputsUnchanged(WorkflowState saved, string signature)
     {
         if (saved.Signature == signature) return true;
@@ -450,7 +458,7 @@ public static class PortWorkflow
         var record = state.Tasks[key];
         var code = StageSignature(kind);
         var cacheDependencies = kind == "package" ? state.Tasks.Keys.Where(name => name is not ("package" or "install")).ToArray() : dependencies;
-        var dependencySignature = DependencySignature(state, cacheDependencies);
+        var dependencySignature = DependencySignature(state, cacheDependencies) + (kind == "compile" ? ScriptSignature(options) : "");
         var current = record.Status == "success" && record.Outputs.Count > 0 && record.ConverterSignature == code &&
             (cacheDependencies.Length == 0 || record.DependencySignature == dependencySignature);
         var intact = (current || kind == "extract") && record.Status == "success" && record.Outputs.Count > 0 &&
