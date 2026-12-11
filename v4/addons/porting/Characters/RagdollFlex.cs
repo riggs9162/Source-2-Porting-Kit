@@ -560,7 +560,9 @@ public static partial class RagdollFlex
     }
 
     /// <summary>Rebuilds DMX skeleton and vertex links after physics or a playermodel remaps its paired SMD.</summary>
-    public static void SyncFlexSkeleton(string path, string reference)
+    /// <param name="compilerYaw">Turns the DMX vertex positions and normals and every flex delta by the turn the paired
+    /// reference was rewritten with, so the mesh stays in the frame of its turned skeleton.</param>
+    public static void SyncFlexSkeleton(string path, string reference, double compilerYaw = 0.0)
     {
         var document = DmxDocument.Load(path);
         var (bones, corners, _) = ReadReference(reference);
@@ -570,6 +572,18 @@ public static partial class RagdollFlex
         var sourceCount = vertexData.Contains("s2kitSourceCornerCount") ? vertexData.Value<int>("s2kitSourceCornerCount") : vertexData.Array<V3>("positions").Count;
         if (sourceCount != corners.Count) throw new InvalidDataException("Remapped SMD changed flex-DMX corner count");
         SetSkeleton(document, model, dag, bones, corners, vertexData);
+        if (compilerYaw != 0.0)
+        {
+            var compiler = SmdSkeleton.CompilerTurn(compilerYaw);
+            V3 Turn(V3 value) => Single(compiler.Rotate(value));
+            foreach (var name in new[] { "positions", "normals" })
+                if (vertexData.Contains(name)) vertexData[name] = vertexData.Array<V3>(name).ConvertAll(Turn);
+            var shape = dag.Element("shape")!;
+            if (shape.Contains("deltaStates"))
+                foreach (var delta in shape.Elements("deltaStates"))
+                    foreach (var name in new[] { "positions", "normals" })
+                        if (delta is not null && delta.Contains(name)) delta[name] = delta.Array<V3>(name).ConvertAll(Turn);
+        }
         document.Save(path, "binary", 5);
     }
 }

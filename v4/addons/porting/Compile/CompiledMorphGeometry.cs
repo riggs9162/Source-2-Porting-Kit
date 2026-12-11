@@ -210,10 +210,12 @@ public static class CompiledMorphGeometry
     }
 
     /// <summary>Decodes the deltas of one state into six values per vertex that moves, in the compiler's basis.</summary>
+    /// <param name="inCompilerFrame">The DMX was written already turned into the $definebone frame, so its values are
+    /// in the compiler's basis as they stand.</param>
     /// <remarks>Subtracting from and adding to zero is not a no-op: the rotation into the compiler's basis has always
     /// summed three products starting from positive zero, so a negative zero never survives it, and a zero sign would
     /// otherwise reach the serialized half float.</remarks>
-    private static Dictionary<int, double[]> ReadDelta(DmxElement delta, int vertexCount)
+    private static Dictionary<int, double[]> ReadDelta(DmxElement delta, int vertexCount, bool inCompilerFrame = false)
     {
         var values = new Dictionary<int, double[]>();
         foreach (var (channel, start) in new[] { ("positions", 0), ("normals", 3) })
@@ -224,9 +226,9 @@ public static class CompiledMorphGeometry
             for (var index = 0; index < selection.Count; index++)
             {
                 if (!values.TryGetValue(selection[index], out var row)) values[selection[index]] = row = new double[6];
-                row[start] = 0.0 - changes[index].Y;
-                row[start + 1] = 0.0 + changes[index].X;
-                row[start + 2] = 0.0 + changes[index].Z;
+                (row[start], row[start + 1], row[start + 2]) = inCompilerFrame
+                    ? (0.0 + changes[index].X, 0.0 + changes[index].Y, 0.0 + changes[index].Z)
+                    : (0.0 - changes[index].Y, 0.0 + changes[index].X, 0.0 + changes[index].Z);
             }
         }
         return values;
@@ -341,8 +343,10 @@ public static class CompiledMorphGeometry
 
     /// <summary>Decodes generated indexed DMX material streams in the compiler's model-space basis.</summary>
     /// <remarks>The DMX is Y-up with a flipped V where the compiled model is Z-up, so positions, normals and every
-    /// delta are rotated a quarter turn about Z and V is mirrored before anything is compared to the VVD.</remarks>
-    private static Dictionary<string, MorphSource> SourceMesh(string path, Dictionary<string, int> boneNames)
+    /// delta are rotated a quarter turn about Z and V is mirrored before anything is compared to the VVD. A DMX written
+    /// already in the $definebone frame (<paramref name="inCompilerFrame"/>) has had that quarter turn applied, and
+    /// studiomdl leaves it as it is, so only V is mirrored.</remarks>
+    private static Dictionary<string, MorphSource> SourceMesh(string path, Dictionary<string, int> boneNames, bool inCompilerFrame = false)
     {
         var document = DmxDocument.Load(path);
         var meshes = document.OfType("DmeMesh");
@@ -358,14 +362,18 @@ public static class CompiledMorphGeometry
         var positions = new double[vertexCount * 3];
         var normals = new double[sourceNormals.Count * 3];
         var uv = new double[sourceUv.Count * 2];
-        for (var index = 0; index < vertexCount; index++) (positions[index * 3], positions[index * 3 + 1], positions[index * 3 + 2]) = (0.0 - sourcePositions[index].Y, 0.0 + sourcePositions[index].X, 0.0 + sourcePositions[index].Z);
-        for (var index = 0; index < sourceNormals.Count; index++) (normals[index * 3], normals[index * 3 + 1], normals[index * 3 + 2]) = (0.0 - sourceNormals[index].Y, 0.0 + sourceNormals[index].X, 0.0 + sourceNormals[index].Z);
+        for (var index = 0; index < vertexCount; index++) (positions[index * 3], positions[index * 3 + 1], positions[index * 3 + 2]) = inCompilerFrame
+            ? (0.0 + sourcePositions[index].X, 0.0 + sourcePositions[index].Y, 0.0 + sourcePositions[index].Z)
+            : (0.0 - sourcePositions[index].Y, 0.0 + sourcePositions[index].X, 0.0 + sourcePositions[index].Z);
+        for (var index = 0; index < sourceNormals.Count; index++) (normals[index * 3], normals[index * 3 + 1], normals[index * 3 + 2]) = inCompilerFrame
+            ? (0.0 + sourceNormals[index].X, 0.0 + sourceNormals[index].Y, 0.0 + sourceNormals[index].Z)
+            : (0.0 - sourceNormals[index].Y, 0.0 + sourceNormals[index].X, 0.0 + sourceNormals[index].Z);
         for (var index = 0; index < sourceUv.Count; index++) (uv[index * 2], uv[index * 2 + 1]) = (sourceUv[index].X, 1 - sourceUv[index].Y);
         var names = new List<string>();
         var deltas = new List<Dictionary<int, double[]>>();
         foreach (var delta in mesh.Elements("deltaStates"))
         {
-            var values = ReadDelta(delta!, vertexCount);
+            var values = ReadDelta(delta!, vertexCount, inCompilerFrame);
             var name = delta!.Name ?? "";
             var known = names.IndexOf(name);
             if (known >= 0) deltas[known] = values;
@@ -543,6 +551,7 @@ public static class CompiledMorphGeometry
         var boneNames = new Dictionary<string, int>(StringComparer.Ordinal);
         for (var index = 0; index < metadata.Bones.Count; index++) boneNames[metadata.Bones[index].Name] = index;
         var choices = SourceChoices(qc, appearance);
+        var inCompilerFrame = appearance.Get("references_in_definebone_frame").Bool();
         var plans = new List<MorphPlan>();
         var precision = new Precision();
         var meshLods = new JsonArray();
@@ -564,7 +573,7 @@ public static class CompiledMorphGeometry
                 if (ids.Length == 0) continue;
                 var path = paths[lod];
                 if (!IsDmx(path)) throw new MorphGeometryError("Mixed SMD/DMX morph LOD sources require explicit corner provenance");
-                if (!cache.TryGetValue(path!, out var streams)) cache[path!] = streams = SourceMesh(path!, boneNames);
+                if (!cache.TryGetValue(path!, out var streams)) cache[path!] = streams = SourceMesh(path!, boneNames, inCompilerFrame);
                 if (!streams.TryGetValue(material, out var source)) throw new MorphGeometryError($"Authored LOD source has no material {material}");
                 int[] selected;
                 JsonObject detail;

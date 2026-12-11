@@ -63,12 +63,16 @@ public sealed class RagdollPhysicsResult : PreparedPhysics
     }
 
     /// <summary>Replaces a Source-space native SMD bind header and remaps its intact triangle weights.</summary>
-    public void RemapSmd(string path)
+    /// <param name="compilerYaw">Writes the roots, vertices and normals already turned into the $definebone frame, as
+    /// <see cref="NativePort.WriteNativeReference"/> does. Left in the SMD frame, studiomdl rebinds the mesh onto turned
+    /// $definebone roots and keeps its tangents from before the turn, so normal maps light wrongly.</param>
+    public void RemapSmd(string path, double compilerYaw = 0.0)
     {
         var text = NativePhysics.ReadText(path);
         var cut = text.IndexOf("triangles\n", StringComparison.Ordinal);
         var tail = cut >= 0 ? text[(cut + "triangles\n".Length)..] : null;
-        SmdSkeleton.WriteAnimation(Skin, [Skin.BindPose()], path, new());
+        SmdSkeleton.WriteAnimation(Skin, [Skin.BindPose()], path, new(), compilerYaw);
+        var compiler = SmdSkeleton.CompilerTurn(compilerYaw);
         if (tail is null) return;
         var lines = tail.Split('\n').ToList();
         if (lines.Count > 0 && lines[^1].Length == 0) lines.RemoveAt(lines.Count - 1);
@@ -83,8 +87,10 @@ public sealed class RagdollPhysicsResult : PreparedPhysics
                     for (var slot = 0; slot < int.Parse(values[9]); slot++)
                         links.Add((IndexMap[int.Parse(values[10 + slot * 2])], Parse(values[11 + slot * 2])));
                 else links.Add((IndexMap[int.Parse(values[0])], 1.0));
-                lines[index] = SmdSkeleton.VertexLine(new(Parse(values[1]), Parse(values[2]), Parse(values[3])),
-                    new(Parse(values[4]), Parse(values[5]), Parse(values[6])), new(Parse(values[7]), Parse(values[8])), links).TrimEnd('\n');
+                var position = new V3(Parse(values[1]), Parse(values[2]), Parse(values[3]));
+                var normal = new V3(Parse(values[4]), Parse(values[5]), Parse(values[6]));
+                if (compilerYaw != 0.0) (position, normal) = (compiler.Rotate(position), compiler.Rotate(normal));
+                lines[index] = SmdSkeleton.VertexLine(position, normal, new(Parse(values[7]), Parse(values[8])), links).TrimEnd('\n');
             }
         }
         using var output = Fmt.OpenText(path, true);
@@ -94,9 +100,11 @@ public sealed class RagdollPhysicsResult : PreparedPhysics
     private static double Parse(string value) => double.Parse(value, System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>Writes separate rigid convex pieces and returns the calibrated ragdoll QC directives.</summary>
-    public List<string> WriteCollision(string path)
+    /// <param name="compilerYaw">Writes the pieces in the $definebone frame, as <see cref="RemapSmd"/> writes references.</param>
+    public List<string> WriteCollision(string path, double compilerYaw = 0.0)
     {
-        SmdSkeleton.WriteAnimation(Skin, [Skin.BindPose()], path, new());
+        SmdSkeleton.WriteAnimation(Skin, [Skin.BindPose()], path, new(), compilerYaw);
+        var compiler = SmdSkeleton.CompilerTurn(compilerYaw);
         var normals = NativePhysics.CollisionNormals(Shapes.Count);
         using (var output = Fmt.OpenText(path, true))
         {
@@ -109,7 +117,9 @@ public sealed class RagdollPhysicsResult : PreparedPhysics
                 {
                     output.Write("physics\n");
                     for (var corner = 0; corner < 3; corner++)
-                        output.Write(SmdSkeleton.VertexLine(mesh.Vertices[mesh.Faces[face * 3 + corner]], normals[ordinal], new(0, 0), link));
+                        output.Write(compilerYaw == 0.0
+                            ? SmdSkeleton.VertexLine(mesh.Vertices[mesh.Faces[face * 3 + corner]], normals[ordinal], new(0, 0), link)
+                            : SmdSkeleton.VertexLine(compiler.Rotate(mesh.Vertices[mesh.Faces[face * 3 + corner]]), compiler.Rotate(normals[ordinal]), new(0, 0), link));
                 }
             }
             output.Write("end\n");

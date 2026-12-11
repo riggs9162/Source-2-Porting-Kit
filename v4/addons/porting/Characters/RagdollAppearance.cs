@@ -432,8 +432,9 @@ public static partial class RagdollAppearance
     }
 
     /// <summary>Applies remapped reference-SMD skeletons to corresponding flex-bearing DMX files.</summary>
-    public static void SyncAppearanceSkeleton(AppearanceResult result)
+    /// <param name="compilerYaw">The turn the references were rewritten with; the DMX vertices and flex deltas take it too.</param>
+    public static void SyncAppearanceSkeleton(AppearanceResult result, double compilerYaw = 0.0)
     {
-        foreach (var (dmx, reference) in result.FlexSources) RagdollFlex.SyncFlexSkeleton(dmx, reference);
+        foreach (var (dmx, reference) in result.FlexSources) RagdollFlex.SyncFlexSkeleton(dmx, reference, compilerYaw);
     }
 }

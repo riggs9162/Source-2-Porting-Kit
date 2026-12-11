@@ -12,12 +12,17 @@ public static partial class RagdollPort
     [GeneratedRegex("[^a-zA-Z0-9_-]")]
     private static partial Regex UnsafeClipName();
 
-    /// <summary>Writes complete animation samples in the prepared Source-inch skeleton.</summary>
+    /// <summary>The turn about Z that studiomdl gives loaded SMD roots but not $definebone roots. Every ragdoll source is
+    /// written already turned by it, as the native port writes its references, so studiomdl has nothing to rebind and the
+    /// compiled tangents stay on the surface.</summary>
+    private const double CompilerBasisYaw = 90.0;
+
+    /// <summary>Writes complete animation samples in the prepared Source-inch skeleton, in the $definebone frame.</summary>
     private static void WritePose(string path, GltfSkin skin, IReadOnlyList<JointPose[]> frames)
     {
         try
         {
-            SmdSkeleton.WriteAnimation(skin, frames, path, new());
+            SmdSkeleton.WriteAnimation(skin, frames, path, new(), CompilerBasisYaw);
         }
         catch (InvalidDataException error)
         {
@@ -66,10 +71,11 @@ public static partial class RagdollPort
         var (adapted, metadataReport) = RagdollAttachments.AdaptNativeMetadata(metadata, appearance.AddonDrivers.Get("source_frames").Obj(), rawAttachments);
         metadata = adapted;
         var files = new List<string>(appearance.Files);
-        foreach (var path in files.Where(IsSmd)) physics.RemapSmd(path);
-        RagdollAppearance.SyncAppearanceSkeleton(appearance);
+        foreach (var path in files.Where(IsSmd)) physics.RemapSmd(path, CompilerBasisYaw);
+        RagdollAppearance.SyncAppearanceSkeleton(appearance, CompilerBasisYaw);
+        appearance.Report["references_in_definebone_frame"] = true;
         var collision = Path.Combine(outDir, "collision.smd");
-        var collisionLines = physics.WriteCollision(collision);
+        var collisionLines = physics.WriteCollision(collision, CompilerBasisYaw);
         files.Add(collision);
         var combined = physics.Skin;
         var bind = Path.Combine(outDir, "ragdoll.smd");
@@ -82,7 +88,7 @@ public static partial class RagdollPort
             origin = "__s2_model_origin";
             var taken = combined.Joints.Select(joint => joint.Name.ToLowerInvariant()).ToHashSet(StringComparer.Ordinal);
             while (taken.Contains(origin.ToLowerInvariant())) origin += "_";
-            foreach (var path in files.Where(IsSmd)) SmdSkeleton.AddModelOriginBone(path, combined.Joints.Count, origin);
+            foreach (var path in files.Where(IsSmd)) SmdSkeleton.AddModelOriginBone(path, combined.Joints.Count, origin, CompilerBasisYaw);
         }
         var lines = new List<string> { $"$modelname \"{modelname}\"", "$maxverts 65535", RagdollAppearance.CdmaterialsLine(cdmaterials, appearance.Report), "$surfaceprop \"flesh\"", "$contents \"solid\"" };
         lines.AddRange(appearance.QcLines);
@@ -118,7 +124,7 @@ public static partial class RagdollPort
             var (frames, count, sampling) = clip.SampleAuthored(skin, authored);
             var target = Path.Combine(outDir, ClipFilename(index, clip.Name));
             WritePose(target, combined, frames.ConvertAll(frame => physics.RemapFrame(frame)));
-            if (origin.Length > 0) SmdSkeleton.AddModelOriginBone(target, combined.Joints.Count, origin);
+            if (origin.Length > 0) SmdSkeleton.AddModelOriginBone(target, combined.Joints.Count, origin, CompilerBasisYaw);
             files.Add(target);
             var name = !clip.Name.Equals("ragdoll", StringComparison.OrdinalIgnoreCase) ? clip.Name : "source_ragdoll";
             if (name.AsSpan().IndexOfAny("\"\r\n\\") >= 0) throw new InvalidDataException($"Unsafe source animation name: {PythonText.Repr(name)}");
