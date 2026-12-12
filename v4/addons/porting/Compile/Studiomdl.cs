@@ -144,7 +144,9 @@ public static partial class Studiomdl
 
     /// <summary>Compiles a QC, true only when studiomdl reports completion and every file agrees.</summary>
     /// <remarks>Exit code 0 is not enough: studiomdl returns it on several failures, so "Completed" must appear
-    /// too. Even then a file it could not open keeps its old contents, so checksums are verified afterwards.</remarks>
+    /// too. Even then a file it could not open keeps its old contents, so checksums are verified afterwards. The
+    /// model it last wrote there is deleted first: given one with more sequences, studiomdl stops to ask whether to
+    /// delete them and waits on its input forever.</remarks>
     public static async Task<bool> CompileQcAsync(string qcPath, string studiomdl, string game, PortContext context)
     {
         var resolved = ResolveGameArgument(game) ?? ResolveGameDirectory(game);
@@ -158,6 +160,8 @@ public static partial class Studiomdl
             context.Log($"studiomdl cannot write {longest}: the path is {longest.Length} characters and the compiler stops at {MaxOutputPath}. Move the project to a shorter folder.", LogLevel.Error);
             return false;
         }
+        if (ModelPathFor(qcPath, resolved) is { } previous && File.Exists(previous))
+            File.Delete(previous);
         var output = new List<string>();
         void Collect(ProcessLine line)
         {
