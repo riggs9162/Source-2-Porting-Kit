@@ -116,7 +116,9 @@ public static partial class SemanticMaterials
     /// <remarks>The flat default normal is exported with alpha 128 by some Source 2 Viewer releases and as plain RGB, read as alpha 255, by
     /// others; both are the same neutral normal. The engine's generic.vfx packs its normal map differently, and the viewer unpacks
     /// that default as a uniform 127 0 128, which is not a normal at all; it is the same builtin flat normal, so it is written as one.
-    /// The default metal map is black, a non-metal surface, exactly as a metalness of zero.</remarks>
+    /// The default metal map is black, a non-metal surface, exactly as a metalness of zero.
+    /// Glass that leaves its colour unset gets default_color.tga, a uniform neutral grey; when the same default fills the
+    /// translucency slot, the viewer exports it as plain white, full translucency, and both are written as exported.</remarks>
     private static JsonObject WriteDefaults(string directory, JsonObject defaults)
     {
         var proof = new JsonObject();
@@ -158,6 +160,16 @@ public static partial class SemanticMaterials
             {
                 channels = "flat";
                 selected = new ByteImage(size.Height, size.Width, 3, [.. Enumerable.Range(0, pixelCount).SelectMany(_ => new byte[] { 127, 127, 255 })]);
+            }
+            else if (role == "color" && basename == "default_color.tga" && NeutralDefaultShaders.Contains(shader) && uniformRgb && grey && alpha255)
+            {
+                channels = "RGB";
+                selected = new ByteImage(size.Height, size.Width, 3, ExtractChannels(pixels, pixelCount, 3));
+            }
+            else if (role == "translucency" && basename == "default_color.tga" && NeutralDefaultShaders.Contains(shader) && allWhite)
+            {
+                channels = "R";
+                selected = new ByteImage(size.Height, size.Width, 1, ExtractChannels(pixels, pixelCount, 1));
             }
             else if (role == "ao" && basename == "default_ao.tga" && NeutralDefaultShaders.Contains(shader) && allWhite)
             {
