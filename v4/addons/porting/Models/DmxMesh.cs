@@ -20,9 +20,12 @@ public static class DmxMesh
     /// <remarks>An unweighted DMX, a static prop's LOD, binds every vertex to the reference's only bone, and is
     /// refused against a multi-bone skeleton.</remarks>
     /// <param name="collapseWeights">Binds a weighted DMX to the only bone of a rigid reference, keeping its bind-pose positions.</param>
+    /// <param name="compilerYaw">Turns vertices and normals into the $definebone frame, as the native reference they replace was
+    /// written. Left unturned, every LOD of a native port draws turned against LOD 0 by this many degrees.</param>
     /// <returns>The number of triangles written.</returns>
-    public static int WriteDmxReference(string dmxPath, string smdPath, string reference, IReadOnlyList<string> boneNames, bool collapseWeights = false)
+    public static int WriteDmxReference(string dmxPath, string smdPath, string reference, IReadOnlyList<string> boneNames, bool collapseWeights = false, double compilerYaw = 0.0)
     {
+        var compiler = SmdSkeleton.CompilerTurn(compilerYaw);
         var data = DmxDocument.Load(dmxPath);
         var models = data.OfType("DmeModel");
         var meshes = data.OfType("DmeMesh");
@@ -89,7 +92,10 @@ public static class DmxMesh
                     }
                     if (links.Count == 0 || links.Sum(link => link.Weight) <= 0) throw new InvalidDataException("Unweighted DMX vertex");
                     var texcoord = uv[uvIndices[corner]];
-                    output.Write(SmdSkeleton.VertexLine(positions[position], normals[normalIndices[corner]], new(texcoord.X, 1.0 - texcoord.Y), links));
+                    var point = positions[position];
+                    var normal = normals[normalIndices[corner]];
+                    if (compilerYaw != 0.0) (point, normal) = (compiler.Rotate(point), compiler.Rotate(normal));
+                    output.Write(SmdSkeleton.VertexLine(point, normal, new(texcoord.X, 1.0 - texcoord.Y), links));
                 }
                 triangles++;
                 face.Clear();
@@ -243,7 +249,7 @@ public static class DmxMesh
     /// <returns>QC lines, every file written, and whether large meshes were partitioned. Partitioned lines declare
     /// their own bodyparts and replace every <c>$body</c> line of the model.</returns>
     public static (List<string> Lines, List<string> Files, bool Partitioned) WriteLodReferences(string reference, IReadOnlyList<(double Distance, string Source)> lodSources,
-        IReadOnlyList<string> boneNames, PortContext? context = null, bool collapseWeights = false)
+        IReadOnlyList<string> boneNames, PortContext? context = null, bool collapseWeights = false, double compilerYaw = 0.0)
     {
         var lodSmds = new List<(double Distance, string Source)>();
         var files = new List<string>();
@@ -252,7 +258,7 @@ public static class DmxMesh
         {
             var (distance, source) = lodSources[index];
             var destination = Path.Combine(Path.GetDirectoryName(reference) ?? "", $"{stem}_lod{index + 1}.smd");
-            var triangles = WriteDmxReference(source, destination, reference, boneNames, collapseWeights);
+            var triangles = WriteDmxReference(source, destination, reference, boneNames, collapseWeights, compilerYaw);
             lodSmds.Add((distance, destination));
             files.Add(destination);
             context?.Log($"LOD {index + 1}: {triangles} triangles from {Path.GetFileName(source)}");

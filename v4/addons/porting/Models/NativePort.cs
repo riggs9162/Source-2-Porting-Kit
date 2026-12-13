@@ -372,7 +372,7 @@ public static partial class NativePort
             }
             lines.Add("}");
         }
-        var (lodLines, lodFiles, partitioned) = DmxMesh.WriteLodReferences(reference, lodSources ?? [], skin.JointNames, context);
+        var (lodLines, lodFiles, partitioned) = DmxMesh.WriteLodReferences(reference, lodSources ?? [], skin.JointNames, context, compilerYaw: CompilerBasisYaw);
         if (partitioned) lines = lines.Where(line => !line.StartsWith("$body ", StringComparison.Ordinal)).ToList();
         lines.AddRange(lodLines);
         result.Files.AddRange(lodFiles);
