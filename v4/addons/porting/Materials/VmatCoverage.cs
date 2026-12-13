@@ -29,6 +29,7 @@ public static partial class VmatCoverage
         Rule("^(TextureColor|TextureColorA|TextureNormal|TextureNormalA|TextureMetalness|TextureRoughness|TextureRoughnessA|TextureTranslucency|TextureTintMask|TextureSelfIllumMask|TextureSelfIllumFlowPhase|TextureSelfIllumFlowWaveform)$", Translated, "carried by the colour, normal, Phong, envmap, tint or self-illumination textures"),
         Rule("^(TextureAmbientOcclusion|TextureAmbientOcclusionA)$", Baked, "multiplied into the colour texture"),
         Rule("^(F_ALPHA_TEST|g_flAlphaTestReference)$", Translated, "$alphatest and $alphatestreference"),
+        Rule("^g_flAntiAliasedEdgeStrength$", Approximated, "a soft cutout that draws a visible share of its alpha under the reference ports as $translucent with Source 2's coverage baked into the alpha; a nearly binary one keeps the hard $alphatest cut"),
         Rule("^F_RENDER_BACKFACES$", Translated, "$nocull"),
         Rule("^(F_TRANSLUCENT|F_BLEND_MODE|F_ALPHA_BLEND)$", Translated, "$translucent, or $additive for vr_energy_field's additive mode"),
         Rule("^(F_ADDITIVE_BLEND|F_ADDITIVE_BLEND_OVER_ALPHA)$", Translated, "$additive"),
@@ -56,7 +57,7 @@ public static partial class VmatCoverage
         Rule("^(F_FOLIAGE_UV_ANIMATION|g_flFoliageUvAnimation|FoliageUvAnimation)$", NoEquivalent, "per-pixel leaf UV wobble"),
         Rule("^(F_DIFFUSE_WRAP|F_DIFFSUE_WRAP|g_flDiffuseWrap|g_vDiffuseWrapColor|g_flDiffuseExponent|F_TRANSMISSIVE_BACKFACE_NDOTL|TextureTransmissiveColor|TextureTransmissiveMask|g_vTransmissionColor|g_flTransmissionFalloff|g_flTransmissionFalloffDistance|g_vTransmissionFalloffColor)$", Approximated, "$halflambert wraps the light; the wrap and transmission colours have no Source 1 slot"),
         Rule("^(g_flAmbientOcclusionDirectDiffuse|g_flAmbientOcclusionDirectSpecular|g_vAmbientOcclusionColorBleed)$", Baked, "ambient occlusion is baked into the colour at the kit's AO strength"),
-        Rule("^(g_bFogEnabled|g_flFadeExponent|g_flDirectionalLightmapStrength|g_flDirectionalLightmapMinZ|g_vFakeTangentSpaceAmbientLightDirection|g_flAntiAliasedEdgeStrength|F_PREPASS_ALPHA_TEST|F_DISABLE_Z_PREPASS|F_SUPPORTS_DECALS|F_MORPH_SUPPORTED|F_HIGH_QUALITY_GLOSS|F_USE_BENT_NORMALS|TextureBentNormal|g_flDiffuseNormalBlur|F_INDIRECT_TEXTURES|F_ENABLE_NORMAL_SELF_SHADOW|F_USE_PER_VERTEX_CURVATURE)$", NotApplicable, "Source 2 renderer, lighting or editor setting"),
+        Rule("^(g_bFogEnabled|g_flFadeExponent|g_flDirectionalLightmapStrength|g_flDirectionalLightmapMinZ|g_vFakeTangentSpaceAmbientLightDirection|F_PREPASS_ALPHA_TEST|F_DISABLE_Z_PREPASS|F_SUPPORTS_DECALS|F_MORPH_SUPPORTED|F_HIGH_QUALITY_GLOSS|F_USE_BENT_NORMALS|TextureBentNormal|g_flDiffuseNormalBlur|F_INDIRECT_TEXTURES|F_ENABLE_NORMAL_SELF_SHADOW|F_USE_PER_VERTEX_CURVATURE)$", NotApplicable, "Source 2 renderer, lighting or editor setting"),
         Rule("^g_nScaleTexCoord[UV]ByModelScaleAxis$", NoEquivalent, "UVs that stretch with the model's scale"),
         Rule("^(F_DO_NOT_CAST_SHADOWS)$", Translated, "the QC's $donotcastshadows"),
         Rule("^(F_SECONDARY_UV|g_bUseSecondaryUvForAmbientOcclusion)$", NoEquivalent, "Source 1 models have one UV set"),
@@ -73,7 +74,7 @@ public static partial class VmatCoverage
     /// <summary>Values a key carries when the author left it alone, which therefore need no port.</summary>
     private static readonly Dictionary<string, string[]> Defaults = new(StringComparer.Ordinal)
     {
-        ["g_vTexCoordScale"] = ["1 1"], ["g_vTexCoordOffset"] = ["0 0"], ["g_vTexCoordScrollSpeed"] = ["0 0"], ["g_vSelfIllumScrollSpeed"] = ["0 0"], ["g_flOpacityScale"] = ["1"],
+        ["g_vTexCoordScale"] = ["1 1"], ["g_vTexCoordOffset"] = ["0 0"], ["g_vTexCoordScrollSpeed"] = ["0 0"], ["g_vSelfIllumScrollSpeed"] = ["0 0"], ["g_flOpacityScale"] = ["1"], ["g_flAntiAliasedEdgeStrength"] = ["1"],
         ["g_vColorTint"] = ["1 1 1"], ["g_flModelTintAmount"] = ["1"], ["g_flFadeExponent"] = ["1"],
         ["g_nScaleTexCoordUByModelScaleAxis"] = ["0"], ["g_nScaleTexCoordVByModelScaleAxis"] = ["0"], ["g_flMetalness"] = ["0"]
     };

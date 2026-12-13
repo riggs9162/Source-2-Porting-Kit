@@ -37,6 +37,10 @@ public sealed class MaterialSource
     /// <summary>g_flOpacityScale, multiplied into the translucency.</summary>
     public double? OpacityScale { get; init; }
 
+    /// <summary>g_flAntiAliasedEdgeStrength: how hard an alpha-tested cutout is, from 0 (the raw alpha) to 1 (a sharp cut at the
+    /// reference, Source 2's default).</summary>
+    public double? AntiAliasedEdgeStrength { get; init; }
+
     /// <summary>The tiling detail texture, present only when the material turns its detail feature on.</summary>
     public PixelSource? Detail { get; init; }
     public double[]? ColorConstant { get; init; }
@@ -597,6 +601,40 @@ public static class MaterialBuilder
         return alpha;
     }
 
+    /// <summary>The opacity Source 2 really draws for an alpha-tested material that softens its cutout, or null when the cut stays hard.</summary>
+    /// <remarks>
+    /// vr_complex's alpha test writes <c>lerp(step(reference, alpha), alpha, 1 - e)</c> to alpha to coverage up close, where e is
+    /// g_flAntiAliasedEdgeStrength (default 1). An author who lowers e lets alpha under the reference draw part-covered instead of
+    /// vanishing: the bus stop plexiglass (e 0, reference 0.538, clear glass at alpha 0.3) is a faint pane in Alyx, not a hole.
+    /// Source 1's $alphatest always cuts at the reference, so such a material ports as $translucent with that blend baked into the
+    /// alpha. A cutout whose texels under the reference are almost all clear, such as foliage, looks the same either way and keeps
+    /// $alphatest, which writes depth and needs no sorting.
+    /// </remarks>
+    private static FloatImage? SoftCoverage(MaterialSource source, MaterialOptions options, LoadedMaps maps)
+    {
+        if (!options.Alphatest || options.Translucent || source.AntiAliasedEdgeStrength is not { } strength || strength >= 1.0) return null;
+        var edge = (float)Math.Clamp(strength, 0.0, 1.0);
+        var reference = (float)Math.Clamp(options.AlphatestReference, 0.0, 1.0);
+        var opacity = maps.Translucency ?? ColourAlpha(maps.Color);
+        var coverage = new FloatImage(opacity.Height, opacity.Width, 1);
+        var partial = 0L;
+        for (var i = 0; i < coverage.Data.Length; i++)
+        {
+            var alpha = opacity.Data[i * opacity.Channels];
+            var cut = alpha >= reference ? 1f : 0f;
+            coverage.Data[i] = edge * cut + (1f - edge) * alpha;
+            if (cut == 0f && coverage.Data[i] >= SoftCoverageVisible) partial++;
+        }
+        return partial >= coverage.Data.Length * SoftCoverageShare ? coverage : null;
+    }
+
+    /// <summary>The drawn opacity from which a texel under the reference counts as visible.</summary>
+    private const float SoftCoverageVisible = 0.1f;
+
+    /// <summary>The share of texels that must draw visibly under the reference before a cutout ports as translucent. The bus stop
+    /// plexiglass has 54%; Alyx's weeds (e 0.408) have 0.5% and hooks (e 0) 0.01%.</summary>
+    private const double SoftCoverageShare = 0.05;
+
     private static MaterialResult BuildFake(MaterialSource source, string outputDir, string name, string materialPath, MaterialOptions options, PortContext context)
     {
         var result = new MaterialResult(name, materialPath, outputDir);
@@ -618,6 +656,14 @@ public static class MaterialBuilder
         {
             for (var i = 0; i < opacity.Data.Length; i++) opacity.Data[i] = Math.Clamp(opacity.Data[i] * (float)scale, 0f, 1f);
             context.Log($"  opacity scaled by {Fmt.G(scale)}");
+        }
+        if (SoftCoverage(source, options, maps) is { } coverage)
+        {
+            maps = maps with { Translucency = coverage };
+            (options.Alphatest, options.Translucent) = (false, true);
+            var note = $"Source 2 draws this alpha-tested surface part-covered below its reference (edge strength {Fmt.G(source.AntiAliasedEdgeStrength!.Value)}), so it ports as $translucent with that coverage in the alpha; unlike the original it sorts with other translucent surfaces";
+            result.Notes.Add(note);
+            context.Log("  " + note);
         }
         if (source.SelfillumAlbedoFactor is > 0.0 && maps.Selfillum is { } glowMask)
             maps = maps with { Selfillum = PbrMaps.TintGlowByAlbedo(glowMask, maps.Color, source.SelfillumAlbedoFactor.Value) };
