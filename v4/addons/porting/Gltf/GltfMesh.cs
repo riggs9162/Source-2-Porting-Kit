@@ -110,17 +110,62 @@ public sealed class SkinnedPrimitive
         return (sets, all);
     }
 
-    private static SkinnedPrimitive Read(GltfDocument document, JsonNode? primitive, JsonNode? attributes)
+    /// <summary>Reads the mesh nodes that carry no skin, every vertex bound whole to <paramref name="joint"/>.</summary>
+    /// <remarks>A Source 2 model can hold a render mesh with no bones beside its skinned ones, such as the broken state of a
+    /// bodygroup. The engine draws it in model space, still when the skeleton moves, so it belongs on a stationary bone.
+    /// Its node transform is applied, because unlike a skinned mesh it is placed by its node.</remarks>
+    public static List<(string Name, List<SkinnedPrimitive> Primitives)> CollectRigid(GltfDocument document, int joint)
+    {
+        var sets = new List<(string Name, List<SkinnedPrimitive> Primitives)>();
+        var nodes = document.Nodes;
+        var parents = new Dictionary<int, int>();
+        for (var index = 0; index < nodes.Count; index++)
+            foreach (var child in nodes[index].Get("children").Arr())
+                parents[child.Int()] = index;
+        for (var index = 0; index < nodes.Count; index++)
+        {
+            var node = nodes[index];
+            if (!node.Has("mesh") || node.Has("skin")) continue;
+            var mesh = document.Meshes[node.Get("mesh").Int()];
+            var name = mesh.Get("name").Str();
+            if (name.Length == 0) name = node.Get("name").Str();
+            if (name.Length == 0) name = $"mesh{index}";
+            var world = NodeLocal(nodes[index]);
+            for (var parent = index; parents.TryGetValue(parent, out var above); parent = above) world = NodeLocal(nodes[above]) * world;
+            var primitives = new List<SkinnedPrimitive>();
+            foreach (var entry in mesh.Get("primitives").Arr())
+            {
+                var attributes = entry.Get("attributes");
+                if (attributes.Has("JOINTS_0") || !attributes.Has("POSITION") || !entry.Has("indices")) continue;
+                primitives.Add(Read(document, entry, attributes, (joint, world)));
+            }
+            if (primitives.Count > 0) sets.Add((name, primitives));
+        }
+        return sets;
+    }
+
+    private static M4 NodeLocal(JsonNode? node)
+    {
+        if (node.Has("matrix")) throw new InvalidDataException($"An unskinned mesh node with a matrix transform is not supported: {node.Get("name").Str()}");
+        var scale = node.Has("scale") ? node.Get("scale").Vec3().Single() : V3.One;
+        if (Math.Abs(scale.X - 1) > 1e-6 || Math.Abs(scale.Y - 1) > 1e-6 || Math.Abs(scale.Z - 1) > 1e-6)
+            throw new InvalidDataException($"An unskinned mesh node with scale is not supported: {node.Get("name").Str()}");
+        var translation = node.Has("translation") ? node.Get("translation").Vec3().Single() : V3.Zero;
+        var rotation = node.Has("rotation") ? node.Get("rotation").Quat().Single() : Q4.Identity;
+        return M4.Trs(translation, rotation);
+    }
+
+    private static SkinnedPrimitive Read(GltfDocument document, JsonNode? primitive, JsonNode? attributes, (int Joint, M4 World)? rigid = null)
     {
         var positions = document.Accessor(attributes.Get("POSITION").Int());
         var vertices = new V3[positions.Count];
-        for (var i = 0; i < vertices.Length; i++) vertices[i] = positions.Vector(i);
+        for (var i = 0; i < vertices.Length; i++) vertices[i] = rigid is { } placed ? placed.World.Point(positions.Vector(i)) : positions.Vector(i);
         V3[]? normals = null;
         if (attributes.Has("NORMAL"))
         {
             var data = document.Accessor(attributes.Get("NORMAL").Int());
             normals = new V3[data.Count];
-            for (var i = 0; i < normals.Length; i++) normals[i] = data.Vector(i);
+            for (var i = 0; i < normals.Length; i++) normals[i] = rigid is { } placed ? placed.World.Direction(data.Vector(i)) : data.Vector(i);
         }
         V2[]? texcoords = null;
         if (attributes.Has("TEXCOORD_0"))
@@ -129,11 +174,24 @@ public sealed class SkinnedPrimitive
             texcoords = new V2[data.Count];
             for (var i = 0; i < texcoords.Length; i++) texcoords[i] = data.Texcoord(i);
         }
-        var joints = document.Accessor(attributes.Get("JOINTS_0").Int());
-        var weights = document.Accessor(attributes.Get("WEIGHTS_0").Int());
-        var values = (double[])weights.Values.Clone();
-        if (values.Length > 0 && values.Max() > 2.0)
-            for (var i = 0; i < values.Length; i++) values[i] /= 255.0;
+        int[] jointIndices;
+        double[] values;
+        var slots = 1;
+        if (rigid is { } bound)
+        {
+            jointIndices = Enumerable.Repeat(bound.Joint, vertices.Length).ToArray();
+            values = Enumerable.Repeat(1.0, vertices.Length).ToArray();
+        }
+        else
+        {
+            var joints = document.Accessor(attributes.Get("JOINTS_0").Int());
+            var weights = document.Accessor(attributes.Get("WEIGHTS_0").Int());
+            values = (double[])weights.Values.Clone();
+            if (values.Length > 0 && values.Max() > 2.0)
+                for (var i = 0; i < values.Length; i++) values[i] /= 255.0;
+            jointIndices = joints.Integers();
+            slots = joints.Width;
+        }
         var material = "default";
         if (primitive.Has("material"))
         {
@@ -143,7 +201,7 @@ public sealed class SkinnedPrimitive
         return new()
         {
             Vertices = vertices, Normals = normals, Texcoords = texcoords,
-            Joints = joints.Integers(), Weights = values, Slots = joints.Width,
+            Joints = jointIndices, Weights = values, Slots = slots,
             Indices = document.Accessor(primitive.Get("indices").Int()).Integers(), Material = material
         };
     }

@@ -141,13 +141,20 @@ public static partial class NativePort
     /// into the $definebone frame. Left in the SMD frame, studiomdl rebinds the mesh onto the $definebone roots: it turns
     /// positions and normals but keeps tangents from before the turn, so they no longer lie on the surface and normal maps
     /// light wrongly. With <paramref name="hardEdgeAngle"/> the authored normals are replaced by
-    /// <see cref="HardEdgeNormals"/>.</remarks>
-    public static int WriteNativeReference(string path, GltfDocument document, GltfSkin skin, CoordinateMode coordinates, Func<string, bool>? include = null, double compilerYaw = 0.0, double? hardEdgeAngle = null)
+    /// <see cref="HardEdgeNormals"/>. With <paramref name="rigidJoint"/> the meshes that carry no skin are written too, bound
+    /// whole to that bone.</remarks>
+    public static int WriteNativeReference(string path, GltfDocument document, GltfSkin skin, CoordinateMode coordinates, Func<string, bool>? include = null, double compilerYaw = 0.0, double? hardEdgeAngle = null, int rigidJoint = -1)
     {
         SmdSkeleton.WriteAnimation(skin, [skin.BindPose()], path, coordinates, compilerYaw);
         var compiler = SmdSkeleton.CompilerTurn(compilerYaw);
         var (sets, all) = SkinnedPrimitive.CollectRaw(document);
         if (all.Count == 0) throw new InvalidDataException("no skinned meshes found in the GLB");
+        if (rigidJoint >= 0)
+        {
+            var rigid = SkinnedPrimitive.CollectRigid(document, rigidJoint);
+            sets.AddRange(rigid);
+            all.AddRange(rigid.SelectMany(set => set.Primitives));
+        }
         var primitives = include is null ? all : sets.Where(set => include(set.Name)).SelectMany(set => set.Primitives).ToList();
         var basis = GltfDocument.Source2Basis;
         var rebuilt = hardEdgeAngle is { } angle ? HardEdgeNormals.Compute(primitives, angle) : null;
@@ -216,7 +223,7 @@ public static partial class NativePort
     /// <para>The generic conversion runs first for its collision and QC header, then its skinned SMD is replaced by a
     /// native reference. Everything authored survives by name: <c>$definebone</c> lines carry the 90 degree compiler
     /// yaw that studiomdl applies to loaded SMD roots but not to explicit roots.</para>
-    /// <para>A model-space attachment needs a stationary identity bone, which no authored root can promise, so a
+    /// <para>A model-space attachment or a mesh with no skin needs a stationary identity bone, which no authored root can promise, so a
     /// compatibility bone is added to every SMD, weightlist and the skeleton when one is needed.</para>
     /// </remarks>
     public static NativePortResult Port(string glbPath, string outDir, string modelname, NativePortOptions? options = null, PortContext? context = null)
@@ -241,9 +248,10 @@ public static partial class NativePort
         if (!AdditiveComposed(glbPath) && metadata.Animations.Values.Any(animation => animation.Delta))
             throw new InvalidDataException("Additive Source 2 clips need explicit composition before native SMD export");
         var originBone = "";
-        if (metadata.Attachments.Any(attachment => attachment.RootTransform))
+        var rigidMeshes = SkinnedPrimitive.CollectRigid(document, skin.Joints.Count).Select(set => set.Name).ToList();
+        if (metadata.Attachments.Any(attachment => attachment.RootTransform) || rigidMeshes.Count > 0)
         {
-            if (skin.Joints.Count >= 256) throw new InvalidDataException("Model-space attachments need one compatibility bone within GMod's 256-bone limit");
+            if (skin.Joints.Count >= 256) throw new InvalidDataException("Model-space attachments and unskinned meshes need one compatibility bone within GMod's 256-bone limit");
             originBone = "__s2_model_origin";
             var taken = skin.Joints.Select(joint => joint.Name.ToLowerInvariant()).ToHashSet(StringComparer.Ordinal);
             while (taken.Contains(originBone.ToLowerInvariant())) originBone += "_";
@@ -274,7 +282,7 @@ public static partial class NativePort
         }
         var always = plan?.Always.ToHashSet(StringComparer.Ordinal);
         var hardEdges = options.Overrides.HardEdgeAngle;
-        var triangles = WriteNativeReference(reference, document, skin, coordinates, always is null ? null : name => always.Contains(PropBodygroups.MeshKey(glbPath, name)), CompilerBasisYaw, hardEdges);
+        var triangles = WriteNativeReference(reference, document, skin, coordinates, always is null ? null : name => always.Contains(PropBodygroups.MeshKey(glbPath, name)), CompilerBasisYaw, hardEdges, rigidMeshes.Count > 0 ? skin.Joints.Count : -1);
         if (hardEdges is { } hardEdgeAngle) context?.Log($"Rebuilt vertex normals with hard edges past {Fmt.G(hardEdgeAngle)} degrees");
         if (originBone.Length > 0) SmdSkeleton.AddModelOriginBone(reference, skin.Joints.Count, originBone, CompilerBasisYaw);
         var bodygroupLines = new List<string>();
@@ -291,7 +299,7 @@ public static partial class NativePort
                 }
                 var meshes = choice.Meshes.ToHashSet(StringComparer.Ordinal);
                 var path = Path.Combine(outDir, $"{stem}_{UnsafeFilename().Replace(group.Name, "_")}_{choice.SourceValue}.smd");
-                WriteNativeReference(path, document, skin, coordinates, name => meshes.Contains(PropBodygroups.MeshKey(glbPath, name)), CompilerBasisYaw, hardEdges);
+                WriteNativeReference(path, document, skin, coordinates, name => meshes.Contains(PropBodygroups.MeshKey(glbPath, name)), CompilerBasisYaw, hardEdges, rigidMeshes.Count > 0 ? skin.Joints.Count : -1);
                 if (originBone.Length > 0) SmdSkeleton.AddModelOriginBone(path, skin.Joints.Count, originBone, CompilerBasisYaw);
                 bodygroupFiles.Add(path);
                 bodygroupLines.Add($"    studio \"{Path.GetFileName(path)}\"");
@@ -316,7 +324,9 @@ public static partial class NativePort
         {
             result.CompatibilityBones.Add(originBone);
             result.Warnings = result.Warnings.Where(warning => !warning.Contains("model-space attachment requires a stationary identity root bone", StringComparison.Ordinal)).ToList();
-            context?.Log($"Added stationary compatibility bone {originBone} for model-space attachments");
+            context?.Log(rigidMeshes.Count > 0
+                ? $"Added stationary compatibility bone {originBone} for unskinned meshes {string.Join(", ", rigidMeshes)}"
+                : $"Added stationary compatibility bone {originBone} for model-space attachments");
         }
         if (boundPhysics is not null)
         {
