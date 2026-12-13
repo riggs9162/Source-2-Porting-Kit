@@ -282,6 +282,26 @@ public static partial class CompiledModelAudit
         return result;
     }
 
+    /// <summary>How far a compiled bone or attachment position may stray from its QC value.</summary>
+    /// <remarks>studiomdl stores positions as 32-bit floats and derives local transforms from world ones, so the error grows
+    /// with distance from the origin: a bone 3,000 inches out lands a whole float step, 0.000244 inches, from its QC value.
+    /// The tolerance is 0.0002 inches or four float steps at the farthest bone, whichever is larger; the farthest bone is
+    /// bounded by summing local offsets down each chain.</remarks>
+    private static double PositionTolerance(List<CompiledBone> bones)
+    {
+        var reach = new double[bones.Count];
+        var farthest = 0.0;
+        for (var index = 0; index < bones.Count; index++)
+        {
+            var bone = bones[index];
+            var offset = Math.Sqrt(bone.Position.Sum(value => value * value));
+            reach[index] = offset + (bone.Parent >= 0 && bone.Parent < index ? reach[bone.Parent] : 0.0);
+            farthest = Math.Max(farthest, reach[index]);
+        }
+        var far = (float)farthest;
+        return Math.Max(0.0002, 4.0 * (MathF.BitIncrement(far) - far));
+    }
+
     /// <summary>Checks complete emitted bind definitions by name, parent, position and rotation.</summary>
     private static JsonObject AuditBones(CompiledMetadata compiled, QcExpectations expected, JsonArray errors)
     {
@@ -308,7 +328,7 @@ public static partial class CompiledModelAudit
                     rotation = Math.Max(rotation, Math.Abs(actual[row, column] - wanted[row, column]));
             if (position > maximumPosition) maximumPosition = position;
             if (rotation > maximumRotation) maximumRotation = rotation;
-            if (position > 0.0002 || rotation > 0.00002) mismatches.Add(new JsonObject { ["name"] = name, ["position_error_inches"] = position, ["rotation_matrix_error"] = rotation });
+            if (position > PositionTolerance(bones) || rotation > 0.00002) mismatches.Add(new JsonObject { ["name"] = name, ["position_error_inches"] = position, ["rotation_matrix_error"] = rotation });
         }
         if (mismatches.Count > 0) errors.Add($"{mismatches.Count} compiled bone bind transforms differ from $definebone");
         return new()
@@ -517,7 +537,7 @@ public static partial class CompiledModelAudit
             var same = true;
             for (var row = 0; row < 3; row++)
             {
-                same &= Close(actual.Matrix[row][3], item.Position[row], 0.0002);
+                same &= Close(actual.Matrix[row][3], item.Position[row], PositionTolerance(bones));
                 for (var column = 0; column < 3; column++) same &= Close(actual.Matrix[row][column], rotation[row, column], 0.00002);
             }
             if (!same) errors.Add($"Attachment {item.Name} transform differs from QC");
