@@ -155,9 +155,12 @@ public static partial class Studiomdl
             context.Log($"-game is invalid: {game} has no gameinfo.txt (and no csgo subfolder with one) - studiomdl would crash", LogLevel.Error);
             return false;
         }
-        if (ModelPathFor(qcPath, resolved) is { } planned && LongestOutput(planned) is { Length: > MaxOutputPath } longest)
+        using var alias = ShortRoot.Create(CommonRoot(Path.GetDirectoryName(Path.GetFullPath(qcPath))!, Path.GetFullPath(resolved)), context);
+        var runQc = alias?.Map(qcPath) ?? qcPath;
+        var runGame = alias?.Map(resolved) ?? resolved;
+        if (ModelPathFor(runQc, runGame) is { } planned && LongestOutput(planned) is { Length: > MaxOutputPath } longest)
         {
-            context.Log($"studiomdl cannot write {longest}: the path is {longest.Length} characters and the compiler stops at {MaxOutputPath}. Move the project to a shorter folder.", LogLevel.Error);
+            context.Log($"studiomdl cannot write {longest}: the path is {longest.Length} characters and the compiler stops at {MaxOutputPath}. Use a shorter namespace or model name.", LogLevel.Error);
             return false;
         }
         if (ModelPathFor(qcPath, resolved) is { } previous && File.Exists(previous))
@@ -165,16 +168,17 @@ public static partial class Studiomdl
         var output = new List<string>();
         void Collect(ProcessLine line)
         {
-            output.Add(line.Text);
-            var lowered = line.Text.ToLowerInvariant();
-            if (lowered.Contains("error", StringComparison.Ordinal)) context.Log(line.Text, LogLevel.Error);
-            else if (lowered.Contains("warning", StringComparison.Ordinal)) context.Log(line.Text, LogLevel.Warning);
+            var text = alias?.Unmap(line.Text) ?? line.Text;
+            output.Add(text);
+            var lowered = text.ToLowerInvariant();
+            if (lowered.Contains("error", StringComparison.Ordinal)) context.Log(text, LogLevel.Error);
+            else if (lowered.Contains("warning", StringComparison.Ordinal)) context.Log(text, LogLevel.Warning);
         }
-        context.Log($"compiling: {studiomdl} -game {resolved} -nop4 {qcPath}");
+        context.Log($"compiling: {studiomdl} -game {runGame} -nop4 {runQc}");
         ProcessResult result;
         try
         {
-            result = await context.Processes.RunAsync(new(studiomdl, ["-game", resolved, "-nop4", qcPath], Path.GetDirectoryName(qcPath), null, SdkVariables), Collect, context.Token);
+            result = await context.Processes.RunAsync(new(studiomdl, ["-game", runGame, "-nop4", runQc], Path.GetDirectoryName(runQc), null, SdkVariables), Collect, context.Token);
         }
         catch (Exception exception) when (exception is IOException or System.ComponentModel.Win32Exception)
         {
@@ -197,6 +201,104 @@ public static partial class Studiomdl
         return compiled;
     }
 
+    /// <summary>The deepest folder holding both paths, or an empty string when they share none.</summary>
+    private static string CommonRoot(string first, string second)
+    {
+        var a = first.TrimEnd(Path.DirectorySeparatorChar).Split(Path.DirectorySeparatorChar);
+        var b = second.TrimEnd(Path.DirectorySeparatorChar).Split(Path.DirectorySeparatorChar);
+        var shared = 0;
+        while (shared < a.Length && shared < b.Length && a[shared].Equals(b[shared], StringComparison.OrdinalIgnoreCase)) shared++;
+        return shared == 0 ? "" : string.Join(Path.DirectorySeparatorChar, a[..shared]) + (shared == 1 ? Path.DirectorySeparatorChar : "");
+    }
+
+    /// <summary>A short directory junction standing in for a long folder while studiomdl runs.</summary>
+    /// <remarks>studiomdl reads and writes through fixed 260-character buffers, so a deep project folder plus a long model
+    /// name can put the QC's own SMDs, the compiled .vtx or the ported .vmt files out of its reach. The compile instead
+    /// runs through a junction in the temporary folder, which shortens every path beneath the folder without moving a
+    /// file. Each compile makes its own junction and removes it afterwards; removing a junction never touches its target.
+    /// Junctions older than a day are left over from a crash and are removed the same way.</remarks>
+    private sealed class ShortRoot : IDisposable
+    {
+        private static readonly string Parent = Path.Combine(Path.GetTempPath(), "s2k");
+        private readonly string root;
+        private readonly string alias;
+        private readonly Regex mention;
+
+        private ShortRoot(string root, string alias)
+        {
+            this.root = root;
+            this.alias = alias;
+            mention = new Regex(Regex.Escape(alias), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        }
+
+        public static ShortRoot? Create(string root, PortContext context)
+        {
+            if (root.Length == 0 || !Directory.Exists(root)) return null;
+            Directory.CreateDirectory(Parent);
+            RemoveStale();
+            var alias = Path.Combine(Parent, Guid.NewGuid().ToString("N")[..8]);
+            if (alias.Length >= root.Length) return null;
+            try
+            {
+                var start = new System.Diagnostics.ProcessStartInfo("cmd.exe") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+                foreach (var argument in new[] { "/c", "mklink", "/J", alias, root }) start.ArgumentList.Add(argument);
+                using var process = System.Diagnostics.Process.Start(start)!;
+                process.StandardOutput.ReadToEnd();
+                var error = process.StandardError.ReadToEnd();
+                process.WaitForExit();
+                if (process.ExitCode == 0 && Directory.Exists(alias)) return new ShortRoot(root, alias);
+                context.Warn($"could not shorten {root} for studiomdl: {error.Trim()}");
+            }
+            catch (Exception exception) when (exception is IOException or System.ComponentModel.Win32Exception)
+            {
+                context.Warn($"could not shorten {root} for studiomdl: {exception.Message}");
+            }
+            return null;
+        }
+
+        private static void RemoveStale()
+        {
+            foreach (var folder in Directory.EnumerateDirectories(Parent))
+            {
+                try
+                {
+                    var info = new DirectoryInfo(folder);
+                    if (info.LinkTarget is not null && info.CreationTimeUtc < DateTime.UtcNow.AddDays(-1)) info.Delete();
+                }
+                catch (IOException)
+                {
+                }
+                catch (UnauthorizedAccessException)
+                {
+                }
+            }
+        }
+
+        /// <summary>The same path seen through the junction.</summary>
+        public string Map(string path)
+        {
+            var full = Path.GetFullPath(path);
+            return full.StartsWith(root, StringComparison.OrdinalIgnoreCase) ? alias + full[root.Length..] : full;
+        }
+
+        /// <summary>Puts the real folder back into a line studiomdl printed.</summary>
+        public string Unmap(string text) => mention.Replace(text, root.Replace("$", "$$"));
+
+        public void Dispose()
+        {
+            try
+            {
+                new DirectoryInfo(alias).Delete();
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+    }
+
     private static readonly object GameInfoWrites = new();
 
     /// <summary>Writes a project-local game so a compile lands in the workflow, not the configured game folder.</summary>
@@ -205,7 +307,9 @@ public static partial class Studiomdl
     /// <param name="materialPayload">An addon payload to mount, so the compiler sees the ported materials. Each payload
     /// gets a game of its own, so models compiling side by side never rewrite each other's search paths.</param>
     /// <remarks>Payload games sit in a short <c>cg/&lt;hash&gt;</c> folder, because every compiled file lands at the game
-    /// path plus the full model name and studiomdl cannot write past <see cref="MaxOutputPath"/> characters.</remarks>
+    /// path plus the full model name and studiomdl cannot write past <see cref="MaxOutputPath"/> characters. A payload on
+    /// the same drive is mounted relative to the game, so a compile run through a short junction reads its materials
+    /// through the junction too.</remarks>
     public static string CompilerGame(string project, string game, string? materialPayload = null)
     {
         var original = ResolveGameArgument(game) ?? throw new InvalidDataException("Set the compiler game folder containing gameinfo.txt.");
@@ -214,7 +318,10 @@ public static partial class Studiomdl
             : Path.Combine(Path.GetFullPath(project), "cg", Digest.Text(Path.GetFullPath(materialPayload).ToLowerInvariant())[..12]);
         Directory.CreateDirectory(target);
         var mount = original.Replace('\\', '/');
-        var materials = materialPayload is null ? "" : $"            Game \"{materialPayload.Replace('\\', '/')}\"\n";
+        var payloadMount = materialPayload is null ? "" : Path.GetFullPath(materialPayload);
+        if (payloadMount.Length > 0 && Path.GetPathRoot(payloadMount)!.Equals(Path.GetPathRoot(target), StringComparison.OrdinalIgnoreCase))
+            payloadMount = "|gameinfo_path|" + Path.GetRelativePath(target, payloadMount);
+        var materials = materialPayload is null ? "" : $"            Game \"{payloadMount.Replace('\\', '/')}\"\n";
         var text = "\"GameInfo\"\n{\n    game \"Source 2 Porting Kit\"\n    FileSystem\n    {\n        SteamAppId 730\n        ToolsAppId 211\n        SearchPaths\n        {\n            Game \"|gameinfo_path|.\"\n" +
             $"{materials}            Game \"{mount}\"\n        }}\n    }}\n}}\n";
         var path = Path.Combine(target, "gameinfo.txt");
