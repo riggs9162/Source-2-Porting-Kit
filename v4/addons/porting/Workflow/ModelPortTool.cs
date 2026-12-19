@@ -86,6 +86,17 @@ public sealed class ModelPortTool : ITool
     /// <summary>The folder every project shares extractions, material exports and stored files through.</summary>
     public static string SharedCache(ToolContext context) => Path.Combine(context.Host.StateDirectory, "addons", "porting", "shared");
 
+    /// <summary>The kit's own project folder for a namespace, which no other namespace shares.</summary>
+    /// <remarks>Slashes become underscores in the folder's name, so <c>my_addon/props/street</c> and
+    /// <c>my_addon/props_street</c> ask for the same one. A port that joined the other's project would move its models
+    /// to the new namespace and withdraw them from the addon, so the second namespace gets a folder of its own.</remarks>
+    public static string NamespaceProject(string projects, string space)
+    {
+        var folder = Path.Combine(projects, space.Length > 0 ? space.Replace('/', '_') : "ports");
+        var owner = PortWorkflow.ProjectNamespace(folder);
+        return owner is null || owner == space ? folder : $"{folder}_{Digest.Text(space)[..8]}";
+    }
+
     /// <summary>An empty project folder resolves to one per namespace under the kit's state folder.</summary>
     /// <remarks>A project folder that is, holds or sits inside the addon folder resolves the same way, because editable
     /// sources must never land in the addon. The desktop remembers the last project folder, so this is a common slip.</remarks>
@@ -95,8 +106,8 @@ public sealed class ModelPortTool : ITool
         var addon = arguments.Text("addon_folder");
         var overlaps = project.Length > 0 && addon.Length > 0 && (WorkflowPaths.Within(project, addon) || WorkflowPaths.Within(addon, project));
         if (project.Length > 0 && !overlaps) return project;
-        var name = Resources.NormalizeNamespace(arguments.Text("namespace")).Replace('/', '_');
-        var fallback = Path.Combine(context.Host.StateDirectory, "addons", "porting", "projects", name.Length > 0 ? name : "ports");
+        var projects = Path.Combine(context.Host.StateDirectory, "addons", "porting", "projects");
+        var fallback = NamespaceProject(projects, Resources.NormalizeNamespace(arguments.Text("namespace")));
         if (overlaps) context.Log($"The project folder overlaps the addon folder, so the project is kept in {fallback} and only the finished files go to the addon.", LogLevel.Warning);
         return fallback;
     }

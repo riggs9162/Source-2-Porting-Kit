@@ -100,6 +100,11 @@ changed or was interrupted, so one bad model never costs the others. Models you 
 join the project's existing ones, and a changed setting reruns only the stages that
 use it. Removing a model needs a new project folder.
 
+Leaving the project folder empty keeps one project per namespace in the kit's own
+folder. Namespaces that differ only in slashes and underscores, such as
+`my_addon/props/street` and `my_addon/props_street`, get separate projects, so
+porting one never moves or removes the other's models.
+
 Projects share their work. A model or material another project already exported is
 reused instead of being read from the game again, and identical files, such as the
 same texture in several models and in the packaged addon, are stored once as hard

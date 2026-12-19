@@ -208,6 +208,13 @@ public static class PortWorkflow
         return queue;
     }
 
+    /// <summary>The namespace a project folder was last run with, or null when it holds no project yet.</summary>
+    public static string? ProjectNamespace(string project)
+    {
+        var checkpoint = Path.Combine(project, CheckpointName);
+        return File.Exists(checkpoint) ? WorkflowState.Load(checkpoint).Options.Namespace : null;
+    }
+
     /// <summary>Adds the models a project already holds to the requested ones, so a run extends a project instead of replacing it.</summary>
     private static WorkflowOptions WithProjectSources(WorkflowOptions options)
     {
