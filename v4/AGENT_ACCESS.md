@@ -138,14 +138,21 @@ takes one entry per line:
 ```
 
 Rerunning a project resumes it: new `sources` join the models it already holds, and
-a changed setting reruns only the stages that use it. `plan_only` writes the stage
-plan without converting. `static_variant` adds a separate `<name>_static` model with
-its own `static_resolution`. `skybox_variant` adds a `<name>_skybox` model for the same
+a changed setting reruns only the stages that use it. The forms a run asks for apply
+only to the `sources` listed in that run; models the project already holds keep the
+forms they were built with, so list one again to change its forms. `plan_only` writes
+the stage plan without converting. `regular_variant` (true by default) builds the
+regular model. Set it to false to build only the other ticked forms, such as a static
+prop alone. The regular model's sources are still converted, because the other forms
+are made from them, but its own compile is skipped and its files are not packaged.
+`static_variant` adds a separate `<name>_static` model with its own `static_resolution`.
+`skybox_variant` adds a `<name>_skybox` model for the same
 models, a collision-free static prop shrunk by `skybox_scale` (the map's `sky_camera`
 scale, 16 by default) with its own `skybox_resolution`. Props and static props keep the
 source's collision, or get one built from the render mesh when the source has none, up to
 `collision_size_limit` units on their longest side (1024 by default, 0 for no limit); longer
-ones stay non-solid. `loop_animations` takes sequence names to loop, one per
+ones stay non-solid. `create_playermodels` adds a `<name>_pm` model for humanoid
+characters, and skips anything else. `loop_animations` takes sequence names to loop, one per
 line or `*`, and `extra_skins` takes `model: skin, skin` lines that add skins copied
 from a prop's default materials. `texture_sizes` takes `model: size` or
 `model: size, static size` or `model: size, static size, skybox size` lines that
@@ -160,7 +167,9 @@ before each run, but files it only added stay, so it must cope with finding its 
 output. Changing the setting, or any file it names (the script itself), recompiles only. A job that
 ends failed may still have produced a package: `project/port-report.md` lists each
 stage, and `project/addon/` holds every model that passed. A failed stage for one
-model never blocks the others, so read the report as well as the job status.
+model never blocks the others, so read the report as well as the job status. With
+`regular_variant` off, a model that no ticked form fits produces nothing. The log warns
+and names each one, and the job fails if no model produced anything.
 
 `porting/maps` ports a compiled Source 2 map into one VMF and its addon. It runs the Model
 port on the map's world meshes and props into `<project>/models`, so rerunning resumes it the
