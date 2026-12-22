@@ -47,7 +47,6 @@ Use these unless the user says otherwise.
   on A:, and copy only finished `models/` and `materials/` there, serially and
   without overwriting existing files. The Model port's `addon_folder` setting does
   this: set it to that folder instead of `install` with `gmod_addons`.
-- Model ports: `regular_variant` on.
-- Model ports: `resolution` half, `static_variant` on, `static_resolution`
-  quarter. The static variant keeps baked normal detail and ships no `$bumpmap`,
-  which would break a prop_static's baked lighting.
+- Model ports: `regular_variant` on, `resolution` half, `static_variant` on,
+  `static_resolution` quarter. The static variant keeps baked normal detail and
+  ships no `$bumpmap`, which would break a prop_static's baked lighting.
