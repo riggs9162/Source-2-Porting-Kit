@@ -79,15 +79,15 @@ Exact `.vmdl_c` files, exported `.glb` files and exported folders work too. Choo
 a project folder outside the game and a namespace such as `my_addon/props`. The
 tool sorts each model into a prop or a ragdoll, then exports it, writes editable
 sources, ports its materials, compiles it, audits the result and packages `addon/`
-in the project folder. **Install into Garry's Mod** then copies the verified files
-into your addons folder without touching files the kit does not own. **Install into
-addon folder** writes the port straight into an addon you already have, such as
-`S:\Garry's Mod Addons\Half-Life Alyx Mounts`, laid out as it is: no `s2kit_` folder,
-no kit files and no new `addon.json` go in, only changed files are written, and a file
-the project did not install or that you edited since stops the install. A namespace
-ending in a model's own folder uses that folder once, for the model and its materials:
-`my_addon/props_combine` with `models/props_combine/foo` gives
-`models/my_addon/props_combine/foo.mdl`.
+in the project folder. **Install as a new addon in Garry's Mod** then copies the
+verified files into your addons folder without touching files the kit does not own.
+**Install into an existing addon** writes the port straight into an addon you already
+have, such as `S:\Garry's Mod Addons\Half-Life Alyx Mounts`, laid out as it is: no
+`s2kit_` folder, no kit files and no new `addon.json` go in, only changed files are
+written, and a file the project did not install or that you edited since stops the
+install. A namespace ending in a model's own folder uses that folder once, for the
+model and its materials: `my_addon/props_combine` with `models/props_combine/foo`
+gives `models/my_addon/props_combine/foo.mdl`.
 
 Textures, skins, bodygroups, LODs, animations, attachments, hitboxes and flexes all
 come across, and physics stays exact: ragdolls keep the authored convex hulls,
@@ -98,7 +98,11 @@ records every stage; in-game behaviour is the one thing it cannot check.
 Stages are checkpointed. Running the same project again repeats only what failed,
 changed or was interrupted, so one bad model never costs the others. Models you add
 join the project's existing ones, and a changed setting reruns only the stages that
-use it. Removing a model needs a new project folder.
+use it. The forms ticked for a run apply only to the models listed in that run.
+Models the project already holds keep the forms they were built with, so building
+one new model as a static prop does not remove the regular models from the addon.
+To change an earlier model's forms, list it again. Other settings still apply to the
+whole project. Removing a model needs a new project folder.
 
 Leaving the project folder empty keeps one project per namespace in the kit's own
 folder. Namespaces that differ only in slashes and underscores, such as
@@ -113,7 +117,22 @@ on the drive. **Storage cleanup** (under Models) frees what older projects still
 hold: replaced packages, compiler scratch, exports no project uses, and duplicate
 files.
 
-**Also build a static prop** adds a separate `<name>_static` model for anything with
+The form is grouped into **Models**, **What to build**, **Where it goes**,
+**Textures**, **Shape and animation**, and **Tools and performance**. Under **What
+to build**, four ticks choose the forms to make: **Regular model**, **Static prop**,
+**Skybox prop** and **Playermodel**. Tick any combination, but at least one. Each
+form's texture size shows only while its tick is on, and **Skybox prop** also shows
+the **Skybox scale**. The line beside **Run** says what the run will build, or what
+is still missing.
+
+Turn **Regular model** off to build only the other ticked forms, for example a static
+prop alone. The regular model's sources are still converted, because the other forms
+are made from them, but its own compile is skipped and its files are not packaged. A
+playermodel still ships the regular materials, which it uses. With the regular model
+off, a model that no ticked form fits produces nothing: the log warns and names each
+one, and the job fails if no model produced anything.
+
+**Static prop** adds a separate `<name>_static` model for anything with
 no physics or a single rigid body; ragdolls and other articulated models are left
 out. It compiles with `$staticprop`, bakes normal detail into its base textures and
 omits `$bumpmap`, `$normalmap` and `$phong` from every skin, because any one of them
@@ -122,7 +141,7 @@ reflection masks, metal darkening, opacity, tint and emission stay. Its material
 live in their own `<namespace>_static` folder with their own texture size, and a
 failed static build never affects the regular model.
 
-**Also build a skybox prop** adds a separate `<name>_skybox` model for the same
+**Skybox prop** adds a separate `<name>_skybox` model for the same
 models, ready to place in a 3D skybox. It is the static prop shrunk with `$scale` by
 the **Skybox scale**, which should match the `scale` on the map's `sky_camera` (16 by
 default), so a skybox prop placed in the skybox looks the regular size from the
@@ -131,7 +150,7 @@ by world distances the shrink would exaggerate), and keeps its materials in thei
 `<namespace>_skybox` folder at their own texture size, an eighth of native by default.
 A failed skybox build never affects the regular or static model.
 
-**Also build a playermodel** adds a separate `<name>_pm` model for humanoid characters
+**Playermodel** adds a separate `<name>_pm` model for humanoid characters
 and lists it in the player model menu. It sits on the ValveBiped skeleton, with a
 `<name>_pm_animations` library retargeted from Garry's Mod's own player animations.
 The first run downloads the published animation sources once, and later runs reuse
