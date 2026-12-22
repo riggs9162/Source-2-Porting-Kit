@@ -27,12 +27,13 @@ checklist for missing programs and failed add-ons, recent jobs, and the project.
 Tool forms are generated from the parameter schema. Required inputs come first,
 short inputs sit two to a row, lists and paths take a full row, and rarely changed
 options fold under Advanced. Source lists offer files, folders, and a pack picker
-so `vpk:` lines are picked rather than typed. Long forms split into named sections,
-and an advanced option in a section folds inside that section. Each field can show a
-short summary under it, with the full description behind a More link. A field that
-depends on other fields appears only while one of them is on or filled in, and a size
-or choice that depends on a tick sits inside that tickbox's tile. A tool can show a
-live line beside Run, and Run stays disabled until the tool reports that it is ready.
+so `vpk:` lines are picked rather than typed. Long forms split into named
+sections, and an advanced option in a section folds inside that section. Each
+field can show a short summary under it, with the full description behind a
+More link. A field that depends on other fields appears only while one of them
+is on or filled in, and a size or choice that depends on a tick sits inside
+that tickbox's tile. A tool can show a live line beside Run, and Run stays
+disabled until the tool reports that it is ready.
 
 ## Palette and type
 

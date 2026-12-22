@@ -178,14 +178,15 @@ paths whose description starts with "Optional" or "Leave empty" are advanced. A
 folders, and entries picked from a game's pack.
 
 `Summary` is a short line shown under the field, and the full `Description` sits
-behind a **More** link. `Requires` takes the keys of other parameters, and the field
-shows only while at least one of them is on or filled in. An `Integer` or `Choice`
-that requires a `Boolean` in the same group is drawn inside that tickbox's tile.
+behind a **More** link. `Requires` takes the keys of other parameters, and
+the field shows only while at least one of them is on or filled in. An
+`Integer` or `Choice` that requires a `Boolean` in the same group is drawn
+inside that tickbox's tile.
 
 A tool may implement `IToolPreview`, whose
-`ToolPreview Preview(ToolArguments arguments)` returns `Text` and `Ready`. `Text` is
-the live line beside **Run**, and **Run** stays disabled until `Ready` is true.
-Preview runs on every edit, so it must not touch the disk.
+`ToolPreview Preview(ToolArguments arguments)` returns `Text` and `Ready`. `Text`
+is the live line beside **Run**, and **Run** stays disabled until `Ready` is
+true. Preview runs on every edit, so it must not touch the disk.
 
 ## Validation
 

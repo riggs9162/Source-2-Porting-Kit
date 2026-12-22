@@ -99,10 +99,11 @@ Stages are checkpointed. Running the same project again repeats only what failed
 changed or was interrupted, so one bad model never costs the others. Models you add
 join the project's existing ones, and a changed setting reruns only the stages that
 use it. The forms ticked for a run apply only to the models listed in that run.
-Models the project already holds keep the forms they were built with, so building
-one new model as a static prop does not remove the regular models from the addon.
-To change an earlier model's forms, list it again. Other settings still apply to the
-whole project. Removing a model needs a new project folder.
+Models the project already holds keep the forms they were built with, so
+building one new model as a static prop alone does not remove earlier regular
+models from the addon. To change an earlier model's forms, list it again. Other
+settings still apply to the whole project. Removing a model needs a new project
+folder.
 
 Leaving the project folder empty keeps one project per namespace in the kit's own
 folder. Namespaces that differ only in slashes and underscores, such as
