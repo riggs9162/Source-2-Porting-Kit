@@ -93,7 +93,7 @@ public static class AddonPackager
         bool Player(PortAsset asset) => Done("materials", asset) && Done("compile_pm", asset);
         bool Ready(PortAsset asset) => state.FormsOf(asset).Regular ? Regular(asset) || StaticOnly(asset) : Static(asset) || Skybox(asset) || Player(asset);
         bool Unsuited(PortAsset asset) => Done("native", asset) && !state.FormsOf(asset).Regular && !Ready(asset) &&
-            state.Tasks.Where(pair => pair.Key.EndsWith(":" + asset.Key, StringComparison.Ordinal) && pair.Value.Kind is not ("extract" or "native")).All(pair => pair.Value.Status == "skipped");
+            state.Tasks.Where(pair => pair.Key.EndsWith(":" + asset.Key, StringComparison.Ordinal) && pair.Value.Kind is not ("extract" or "native" or "materials")).All(pair => pair.Value.Status == "skipped");
         foreach (var asset in assets.Where(Unsuited))
             context.Warn($"{asset.Relative} built nothing. Static and skybox props need a model with no physics or one rigid body, and playermodels need a humanoid character. Turn on the regular model to port it.");
         var successful = assets.Where(asset => Done("native", asset) && Ready(asset)).ToList();
