@@ -48,7 +48,7 @@ public sealed class AgentCatalog(KitHost host)
             var value = new Dictionary<string, object>
             {
                 ["type"] = parameter.Kind switch { ParameterKind.Boolean => "boolean", ParameterKind.Integer => "integer", _ => "string" },
-                ["description"] = parameter.Label + (parameter.Description.Length > 0 ? ": " + parameter.Description : "")
+                ["description"] = parameter.Label + (parameter.Description.Length > 0 ? ": " + parameter.Description : parameter.Summary.Length > 0 ? ": " + parameter.Summary : "")
             };
             if (parameter.Kind == ParameterKind.Integer)
             {

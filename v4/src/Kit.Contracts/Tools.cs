@@ -7,7 +7,11 @@ public enum ParameterKind { Text, File, Directory, Integer, Boolean, Choice, Lin
 /// <param name="Group">Names the desktop form section the parameter appears in. Empty uses Inputs for required
 /// parameters and Options for the rest.</param>
 /// <param name="Advanced">Folds the parameter away in the desktop form. Null decides from the parameter: optional
-/// lists and overrides, and paths that fall back to a setting, are advanced.</param>
+/// lists and overrides, and paths that fall back to a setting, are advanced. An advanced parameter with a group folds
+/// away inside that group's section.</param>
+/// <param name="Summary">A short line for the desktop form, which then keeps the full description behind a link.</param>
+/// <param name="Requires">Keys of other parameters. The desktop form shows this one only while at least one of them is
+/// shown and either ticked or filled in. Every other interface ignores it.</param>
 public sealed record ToolParameter(
     string Key,
     string Label,
@@ -19,7 +23,9 @@ public sealed record ToolParameter(
     int Minimum = int.MinValue,
     int Maximum = int.MaxValue,
     string Group = "",
-    bool? Advanced = null);
+    bool? Advanced = null,
+    string Summary = "",
+    string[]? Requires = null);
 
 public sealed record ToolDefinition(
     string Name,
@@ -36,6 +42,17 @@ public interface ITool
 {
     ToolDefinition Definition { get; }
     Task<ToolResult> RunAsync(ToolContext context, ToolArguments arguments, CancellationToken cancellationToken);
+}
+
+/// <param name="Text">What a run with these inputs would do, or what is still missing.</param>
+/// <param name="Ready">Whether the inputs are complete enough to run.</param>
+public sealed record ToolPreview(string Text, bool Ready);
+
+/// <summary>Lets a tool describe a run beside the desktop form's run button while its inputs are edited.</summary>
+/// <remarks>The form asks after every edit, so an implementation must not read files or start work.</remarks>
+public interface IToolPreview
+{
+    ToolPreview Preview(ToolArguments arguments);
 }
 
 public sealed class ToolArguments(IReadOnlyDictionary<string, string> values)

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -25,6 +26,9 @@ internal sealed partial class FieldEditor
     public Control View { get; }
     public event Action? Changed;
     public string Value { get => read(); set => write(value); }
+
+    /// <summary>Whether the field counts as set for the fields that require it: a ticked box, or any other text.</summary>
+    public bool IsOn => Parameter.Kind == ParameterKind.Boolean ? bool.TryParse(Value, out var on) && on : Value.Trim().Length > 0;
 
     /// <summary>Optional lists and overrides, and paths that fall back to a setting, are folded away unless a tool says otherwise.</summary>
     public static bool IsAdvanced(ToolParameter parameter) => parameter.Advanced ?? (!parameter.Required &&
@@ -62,8 +66,39 @@ internal sealed partial class FieldEditor
             stack.Children.Add(header);
         }
         stack.Children.Add(input);
-        if (parameter.Description.Length > 0)
-            stack.Children.Add(Kit.Muted(parameter.Description, KitKeys.SizeSmall));
+        if (Help(parameter) is { } help)
+            stack.Children.Add(help);
+        return stack;
+    }
+
+    /// <summary>The text under a field: its description, or its short summary with the description one click away.</summary>
+    private static Control? Help(ToolParameter parameter)
+    {
+        if (parameter.Summary.Length == 0)
+            return parameter.Description.Length > 0 ? Kit.Muted(parameter.Description, KitKeys.SizeSmall) : null;
+        var summary = Kit.Muted(parameter.Summary, KitKeys.SizeSmall);
+        if (parameter.Description.Length == 0)
+            return summary;
+        var line = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 10, HorizontalAlignment = HorizontalAlignment.Left };
+        line.Children.Add(summary);
+        var full = Kit.Muted(parameter.Description, KitKeys.SizeSmall);
+        full.IsVisible = false;
+        Button? more = null;
+        more = Kit.Button("More", () =>
+        {
+            full.IsVisible = !full.IsVisible;
+            more!.Content = full.IsVisible ? "Less" : "More";
+        });
+        more.Classes.Add("link");
+        more.Padding = new Thickness(0);
+        more.Bind(Avalonia.Controls.Primitives.TemplatedControl.FontSizeProperty, KitKeys.SizeSmall);
+        AutomationProperties.SetName(more, "More about " + parameter.Label);
+        more.VerticalAlignment = VerticalAlignment.Bottom;
+        Grid.SetColumn(more, 1);
+        line.Children.Add(more);
+        var stack = new StackPanel { Spacing = 4 };
+        stack.Children.Add(line);
+        stack.Children.Add(full);
         return stack;
     }
 
@@ -81,9 +116,8 @@ internal sealed partial class FieldEditor
         var check = new CheckBox { IsChecked = bool.TryParse(value, out var on) && on, Content = Kit.Text(parameter.Label, weight: FontWeight.SemiBold) };
         var stack = new StackPanel { Spacing = 2 };
         stack.Children.Add(check);
-        if (parameter.Description.Length > 0)
+        if (Help(parameter) is { } help)
         {
-            var help = Kit.Muted(parameter.Description, KitKeys.SizeSmall);
             help.Margin = new Thickness(32, 0, 0, 0);
             stack.Children.Add(help);
         }
