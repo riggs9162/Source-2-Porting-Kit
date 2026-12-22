@@ -53,6 +53,7 @@ public static class PortWorkflow
         if (problem.Length > 0) throw new InvalidDataException($"Output namespace: {problem}");
         if (string.IsNullOrWhiteSpace(options.Project)) throw new InvalidDataException("Choose a workflow project folder.");
         if (options.ModelType is not ("auto" or "ragdoll" or "prop")) throw new InvalidDataException("Model type must be automatic, ragdoll or prop.");
+        if (!ModelForms.From(options).Any) throw new InvalidDataException("Choose at least one thing to build: the regular model, a static prop, a skybox prop or a playermodel.");
         ModelOverrides.Validate(options, assets);
         var project = WorkflowPaths.Project(options);
         foreach (var root in assets.Select(asset => Path.GetDirectoryName(asset.Source) ?? asset.Source).Distinct(StringComparer.OrdinalIgnoreCase))
@@ -173,11 +174,14 @@ public static class PortWorkflow
         return Digest.Text(text.ToString());
     }
 
-    private static List<(string Key, string Kind, PortAsset? Asset, string[] Dependencies)> Queue(WorkflowOptions options, IReadOnlyList<PortAsset> assets)
+    /// <summary>Lists every stage of a run. Each model is always converted, because its other forms are made from that
+    /// conversion, and its regular materials are also built for a playermodel, which draws with them.</summary>
+    private static List<(string Key, string Kind, PortAsset? Asset, string[] Dependencies)> Queue(WorkflowOptions options, WorkflowState state, IReadOnlyList<PortAsset> assets)
     {
         var queue = new List<(string, string, PortAsset?, string[])> { ("calibrate", "calibrate", null, []) };
         foreach (var asset in assets)
         {
+            var forms = state.FormsOf(asset);
             var prerequisite = Array.Empty<string>();
             if (asset.CompiledInput)
             {
@@ -185,21 +189,21 @@ public static class PortWorkflow
                 prerequisite = [$"extract:{asset.Key}"];
             }
             queue.Add(($"native:{asset.Key}", "native", asset, [.. prerequisite, "calibrate"]));
-            queue.Add(($"materials:{asset.Key}", "materials", asset, [$"native:{asset.Key}"]));
-            queue.Add(($"compile:{asset.Key}", "compile", asset, [$"native:{asset.Key}", $"materials:{asset.Key}"]));
-            if (options.StaticVariant)
+            if (forms.Regular || forms.Player) queue.Add(($"materials:{asset.Key}", "materials", asset, [$"native:{asset.Key}"]));
+            if (forms.Regular) queue.Add(($"compile:{asset.Key}", "compile", asset, [$"native:{asset.Key}", $"materials:{asset.Key}"]));
+            if (forms.Static)
             {
                 queue.Add(($"static:{asset.Key}", "static", asset, [$"native:{asset.Key}"]));
                 queue.Add(($"static_materials:{asset.Key}", "static_materials", asset, [$"static:{asset.Key}"]));
                 queue.Add(($"static_compile:{asset.Key}", "static_compile", asset, [$"static:{asset.Key}", $"static_materials:{asset.Key}"]));
             }
-            if (options.SkyboxVariant)
+            if (forms.Skybox)
             {
                 queue.Add(($"skybox:{asset.Key}", "skybox", asset, [$"native:{asset.Key}"]));
                 queue.Add(($"skybox_materials:{asset.Key}", "skybox_materials", asset, [$"skybox:{asset.Key}"]));
                 queue.Add(($"skybox_compile:{asset.Key}", "skybox_compile", asset, [$"skybox:{asset.Key}", $"skybox_materials:{asset.Key}"]));
             }
-            if (!options.CreatePlayermodels || options.ModelType == "prop") continue;
+            if (!forms.Player) continue;
             queue.Add(($"player:{asset.Key}", "player", asset, [$"native:{asset.Key}"]));
             queue.Add(($"compile_pm:{asset.Key}", "compile_pm", asset, [$"player:{asset.Key}", $"materials:{asset.Key}"]));
         }
@@ -225,6 +229,21 @@ public static class PortWorkflow
         var known = SourceLines(saved).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var added = SourceLines(options.Sources).Where(known.Add).ToList();
         return known.Count == added.Count ? options : options with { Sources = string.Join('\n', [saved, .. added]) };
+    }
+
+    /// <summary>Works out each model's forms: the requested ones for the models this run lists, and the ones the
+    /// project last used for the rest.</summary>
+    /// <remarks>Projects are shared by namespace and an install withdraws what a project stops shipping, so applying a
+    /// run's choice to models it does not list would delete earlier ports from the addon.</remarks>
+    private static Dictionary<string, ModelForms> Forms(WorkflowOptions requested, WorkflowOptions merged, IReadOnlyList<PortAsset> assets, IWorkflowStages stages)
+    {
+        var wanted = ModelForms.From(requested);
+        var checkpoint = Path.Combine(WorkflowPaths.Project(merged), CheckpointName);
+        if (merged.Sources == requested.Sources || !File.Exists(checkpoint)) return assets.ToDictionary(asset => asset.Key, _ => wanted);
+        var saved = WorkflowState.Load(checkpoint);
+        var kept = saved.Assets.ToDictionary(asset => asset.Key, saved.FormsOf);
+        var listed = stages.Discover(requested).Select(asset => asset.Key).ToHashSet(StringComparer.Ordinal);
+        return assets.ToDictionary(asset => asset.Key, asset => listed.Contains(asset.Key) ? wanted : kept.GetValueOrDefault(asset.Key) ?? wanted);
     }
 
     private static IEnumerable<string> SourceLines(string sources) => KeyValues.Lines(sources).Select(line => line.Trim()).Where(line => line.Length > 0);
@@ -316,6 +335,7 @@ public static class PortWorkflow
     /// waits for every model, and installing for packaging.</remarks>
     public static async Task<WorkflowState> RunAsync(WorkflowOptions options, IWorkflowStages stages, bool planOnly, PortContext context, Action<int, int>? progress = null, int concurrency = 1)
     {
+        var requested = options;
         options = WithProjectSources(options);
         var assets = stages.Discover(options);
         Validate(options, assets);
@@ -335,8 +355,10 @@ public static class PortWorkflow
         {
             var checkpoint = Path.Combine(project, CheckpointName);
             var signature = InputSignature(options, assets);
+            var forms = Forms(requested, options, assets, stages);
             var state = planOnly ? new WorkflowState { Options = options, Signature = signature, Assets = assets.ToList() } : Resume(checkpoint, options, assets, signature, context);
-            var queue = Queue(options, assets);
+            state.Forms = forms;
+            var queue = Queue(options, state, assets);
             foreach (var key in state.Tasks.Keys.Except(queue.Select(stage => stage.Key)).ToList()) state.Tasks.Remove(key);
             state.Findings = assets.Select(asset => new Finding("info", asset.Relative, asset.CompiledInput
                 ? "Source metadata and physics are validated after extraction"
@@ -497,7 +519,7 @@ public static class PortWorkflow
             record.Messages = [["Info", "Only the static prop is used, so the regular model is not built"]];
             return;
         }
-        if (kind is "player" or "compile_pm" && state.Tasks[$"native:{asset!.Key}"].Status == "success" && !stages.PlayerEligible(options, asset))
+        if ((kind is "player" or "compile_pm" || kind == "materials" && !state.FormsOf(asset!).Regular) && state.Tasks[$"native:{asset!.Key}"].Status == "success" && !stages.PlayerEligible(options, asset))
         {
             record.Status = "skipped";
             record.Error = "";

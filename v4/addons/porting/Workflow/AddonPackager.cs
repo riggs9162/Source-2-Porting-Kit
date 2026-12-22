@@ -77,7 +77,8 @@ public static class AddonPackager
     /// <summary>Builds the addon completely before replacing the previous package.</summary>
     /// <remarks>Only models whose conversion, materials and compile all succeeded go in, and a static form goes in
     /// only when its own materials and compile succeeded, so a failed static build never costs the regular model. A
-    /// skybox form follows the same rule.
+    /// skybox form follows the same rule. A model whose regular form was not asked for ships whichever of its other
+    /// forms succeeded, and a playermodel then brings the regular materials it draws with.
     /// Every file is checked against the hash its stage recorded, so a payload edited after validation cannot ship.</remarks>
     public static IReadOnlyList<string> Package(WorkflowOptions options, IReadOnlyList<PortAsset> assets, WorkflowState state, PortContext context)
     {
@@ -86,8 +87,17 @@ public static class AddonPackager
         bool Done(string kind, PortAsset asset) => state.Tasks.GetValueOrDefault($"{kind}:{asset.Key}")?.Status == "success";
         bool Skipped(string kind, PortAsset asset) => state.Tasks.GetValueOrDefault($"{kind}:{asset.Key}")?.Status == "skipped";
         bool Regular(PortAsset asset) => Done("materials", asset) && Done("compile", asset);
-        bool StaticOnly(PortAsset asset) => Skipped("materials", asset) && Skipped("compile", asset) && Done("static_materials", asset) && Done("static_compile", asset);
-        var successful = assets.Where(asset => Done("native", asset) && (Regular(asset) || StaticOnly(asset))).ToList();
+        bool StaticOnly(PortAsset asset) => Skipped("materials", asset) && Skipped("compile", asset) && Static(asset);
+        bool Static(PortAsset asset) => Done("static_materials", asset) && Done("static_compile", asset);
+        bool Skybox(PortAsset asset) => Done("skybox_materials", asset) && Done("skybox_compile", asset);
+        bool Player(PortAsset asset) => Done("materials", asset) && Done("compile_pm", asset);
+        bool Ready(PortAsset asset) => state.FormsOf(asset).Regular ? Regular(asset) || StaticOnly(asset) : Static(asset) || Skybox(asset) || Player(asset);
+        bool Unsuited(PortAsset asset) => Done("native", asset) && !state.FormsOf(asset).Regular && !Ready(asset) &&
+            state.Tasks.Where(pair => pair.Key.EndsWith(":" + asset.Key, StringComparison.Ordinal) && pair.Value.Kind is not ("extract" or "native")).All(pair => pair.Value.Status == "skipped");
+        foreach (var asset in assets.Where(Unsuited))
+            context.Warn($"{asset.Relative} built nothing. Static and skybox props need a model with no physics or one rigid body, and playermodels need a humanoid character. Turn on the regular model to port it.");
+        var successful = assets.Where(asset => Done("native", asset) && Ready(asset)).ToList();
+        if (successful.Count == 0 && assets.All(Unsuited)) throw new InvalidDataException("None of these models can be built as the chosen forms. Turn on the regular model to port them.");
         if (successful.Count == 0) throw new InvalidDataException("No validated model with complete materials is available to package.");
         var staging = Unique(project, "addon-staging-");
         try
@@ -102,11 +112,12 @@ public static class AddonPackager
                 var payload = WorkflowPaths.Payload(options, asset);
                 var owned = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 var stages = Regular(asset) ? new List<string> { "materials", "compile" } : [];
-                if (Done("static_materials", asset) && Done("static_compile", asset)) stages.AddRange(["static_materials", "static_compile"]);
-                if (Done("skybox_materials", asset) && Done("skybox_compile", asset)) stages.AddRange(["skybox_materials", "skybox_compile"]);
-                var player = state.Tasks.GetValueOrDefault($"compile_pm:{asset.Key}")?.Status == "success";
+                if (Static(asset)) stages.AddRange(["static_materials", "static_compile"]);
+                if (Skybox(asset)) stages.AddRange(["skybox_materials", "skybox_compile"]);
+                var player = Player(asset);
                 if (player)
                 {
+                    if (!Regular(asset)) stages.Add("materials");
                     stages.Add("compile_pm");
                     registrations.AddRange(PlayerRegistration(options, asset));
                 }

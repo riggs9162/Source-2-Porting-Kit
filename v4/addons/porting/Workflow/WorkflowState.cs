@@ -6,6 +6,16 @@ namespace PortingKit.Addons.Porting;
 /// <summary>Which of a model's separate outputs a stage builds.</summary>
 public enum ModelVariant { Regular, Static, Skybox, Player }
 
+/// <summary>Which outputs one model is built as.</summary>
+public sealed record ModelForms(bool Regular, bool Static, bool Skybox, bool Player)
+{
+    /// <summary>The forms a run's settings ask for. Models forced to be props never become playermodels.</summary>
+    public static ModelForms From(WorkflowOptions options) =>
+        new(options.RegularVariant, options.StaticVariant, options.SkyboxVariant, options.CreatePlayermodels && options.ModelType != "prop");
+
+    public bool Any => Regular || Static || Skybox || Player;
+}
+
 /// <summary>The settings recorded with a resumable project.</summary>
 public sealed record WorkflowOptions
 {
@@ -28,6 +38,11 @@ public sealed record WorkflowOptions
 
     /// <summary>Caps regular model textures; zero keeps native size.</summary>
     public int Resolution { get; init; }
+
+    /// <summary>Builds the regular model. Turned off, only the other forms are compiled and packaged.</summary>
+    /// <remarks>The run's input identity leaves this out: adding it would make every older checkpoint look like its
+    /// inputs changed and start those projects over.</remarks>
+    public bool RegularVariant { get; init; } = true;
 
     /// <summary>Adds a separate <c>_static</c> model for models with no physics or one rigid body.</summary>
     public bool StaticVariant { get; init; }
@@ -153,6 +168,13 @@ public sealed class WorkflowState
     public WorkflowOptions Options { get; set; } = new();
     public string Signature { get; set; } = "";
     public List<PortAsset> Assets { get; set; } = [];
+
+    /// <summary>The forms each model was last asked for, by asset key. Checkpoints older than this have none and
+    /// fall back to the settings they were saved with.</summary>
+    public Dictionary<string, ModelForms> Forms { get; set; } = [];
+
+    public ModelForms FormsOf(PortAsset asset) => Forms.GetValueOrDefault(asset.Key) ?? ModelForms.From(Options);
+
     public Dictionary<string, StageRecord> Tasks { get; set; } = [];
     public List<Finding> Findings { get; set; } = [];
     public string Status { get; set; } = "planned";
