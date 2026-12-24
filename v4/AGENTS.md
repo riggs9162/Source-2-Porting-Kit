@@ -50,3 +50,7 @@ Use these unless the user says otherwise.
 - Model ports: `regular_variant` on, `resolution` half, `static_variant` on,
   `static_resolution` quarter. The static variant keeps baked normal detail and
   ships no `$bumpmap`, which would break a prop_static's baked lighting.
+- Doors: turn `door_variant` on only for the slabs players should open, listed one by one in
+  a second run of the same project. The maps' `prop_door_rotating_physics` entities show which
+  ones those are. Keep the `hlvr.` sound prefix, because stock Half-Life 2 already owns
+  `DoorHandles.Unlocked1`. The door sound events are already in the Alyx mounts addon.

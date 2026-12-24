@@ -145,7 +145,7 @@ the stage plan without converting. `regular_variant` (true by default) builds th
 regular model. Set it to false to build only the other forms that are on, such as a
 static prop alone. The regular model's sources are still converted, because the other
 forms are made from them, but its own compile is skipped and its files are not
-packaged. A playermodel still ships the regular materials, which it uses.
+packaged. A playermodel or door still ships the regular materials, which it uses.
 `static_variant` adds a separate `<name>_static` model with its own
 `static_resolution`. `skybox_variant` adds a `<name>_skybox` model for the same
 models, a collision-free static prop shrunk by `skybox_scale` (the map's `sky_camera`
@@ -153,7 +153,14 @@ scale, 16 by default) with its own `skybox_resolution`. Props and static props k
 source's collision, or get one built from the render mesh when the source has none, up to
 `collision_size_limit` units on their longest side (1024 by default, 0 for no limit); longer
 ones stay non-solid. `create_playermodels` adds a `<name>_pm` model for humanoid
-characters, and skips anything else. `loop_animations` takes sequence names to loop, one per
+characters, and skips anything else. `door_variant` adds a `<name>_door` model that
+`prop_door_rotating` can operate: hinged at its origin and running along +Y like a stock
+door, with Alyx's door handle as the bodygroup that `hardware` 1 shows, the open and locked
+clips, and the sounds in its `door_options`. It takes only slabs from a pack that have a
+`handle` attachment and two finished sides. `door_sound_prefix` (`hlvr.` by default) goes
+before every sound event name in the model. The Model port does not port the sounds: give the
+event names in the `door` block of the model's `prop-report.json`, without the prefix, to
+`soundscapes/port` as `events`, with the same text as `event_prefix`. `loop_animations` takes sequence names to loop, one per
 line or `*`, and `extra_skins` takes `model: skin, skin` lines that add skins copied
 from a prop's default materials. `texture_sizes` takes `model: size` or
 `model: size, static size` or `model: size, static size, skybox size` lines that
@@ -170,7 +177,7 @@ ends failed may still have produced a package: `project/port-report.md` lists ea
 stage, and `project/addon/` holds every model that passed. A failed stage for one
 model never blocks the others, so read the report as well as the job status. Static
 and skybox props exist only for models with no physics or one rigid body, and
-playermodels only for humanoids. So with `regular_variant` off, other models produce
+playermodels only for humanoids, and doors only for door slabs. So with `regular_variant` off, other models produce
 nothing: the log warns and names each one, and the job fails if no model produced
 anything.
 
