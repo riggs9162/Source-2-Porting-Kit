@@ -176,7 +176,8 @@ output. Changing the setting, or any file it names (the script itself), recompil
 ends failed may still have produced a package: `project/port-report.md` lists each
 stage, and `project/addon/` holds every model that passed. A failed stage for one
 model never blocks the others, so read the report as well as the job status. Static
-and skybox props exist only for models with no physics or one rigid body, and
+and skybox props exist only for models with no physics or one rigid body, or for jointed
+models when `model_type` is `prop`, which freezes them in their bind pose, and
 playermodels only for humanoids, and doors only for door slabs. So with `regular_variant` off, other models produce
 nothing: the log warns and names each one, and the job fails if no model produced
 anything.

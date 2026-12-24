@@ -146,7 +146,7 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
 
     /// <summary>Whether this asset may produce the separate static model.</summary>
     public bool StaticEligible(WorkflowOptions options, PortAsset asset) =>
-        Descriptor(WorkflowPaths.Sources(options, asset)).Get("kind").Str() == "prop" && PropPort.StaticEligible(RenderSource(options, asset));
+        Descriptor(WorkflowPaths.Sources(options, asset)).Get("kind").Str() == "prop" && PropPort.StaticEligible(RenderSource(options, asset), options.ModelType == "prop");
 
     /// <summary>Whether this asset may produce a playermodel: a ragdoll with a complete humanoid skeleton.</summary>
     public bool PlayerEligible(WorkflowOptions options, PortAsset asset)

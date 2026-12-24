@@ -517,7 +517,7 @@ public static class PortWorkflow
             record.Error = "";
             record.Rerun = false;
             record.Outputs = [];
-            record.Messages = [["Info", $"{(skybox ? "Skybox" : "Static")} props are built only from models with no physics or one rigid body"]];
+            record.Messages = [["Info", $"{(skybox ? "Skybox" : "Static")} props are built only from models with no physics or one rigid body, or from jointed models when the model type is prop"]];
             return;
         }
         if (kind.StartsWith("door", StringComparison.Ordinal) && state.Tasks[$"native:{asset!.Key}"].Status == "success" && !stages.DoorEligible(options, asset))

@@ -117,11 +117,11 @@ public static partial class NativePhysics
 
     /// <summary>Resolves the PHYS part-to-bone indirection and rejects unsupported shapes.</summary>
     /// <remarks>A part named with an empty bone follows the model origin and binds to the origin bone.</remarks>
-    private static List<Part> SourceParts(JsonObject document, IReadOnlyList<string> boneNames, string rootBone, string originBone)
+    private static List<Part> SourceParts(JsonObject document, IReadOnlyList<string> boneNames, string rootBone, string originBone, bool fuseJoints)
     {
-        if (document.Get("m_joints").Bool() || document.Get("m_constraints2").Bool())
+        if (!fuseJoints && (document.Get("m_joints").Bool() || document.Get("m_constraints2").Bool()))
             throw new NativePhysicsException("Jointed Source 2 physics needs explicit joint-limit conversion");
-        if (document.Get("m_pFeModel").Bool()) throw new NativePhysicsException("Soft-body Source 2 physics is unsupported");
+        if (!fuseJoints && document.Get("m_pFeModel").Bool()) throw new NativePhysicsException("Soft-body Source 2 physics is unsupported");
         var parts = document.Get("m_parts").Arr();
         var names = document.Get("m_boneNames").Arr();
         var parents = document.Get("m_boneParents").Arr();
@@ -258,14 +258,17 @@ public static partial class NativePhysics
     /// with animated parts. The report separates source volume, thickness repairs and physical ancestry. The caller
     /// supplies a Source-inch native reference and retains its bones. Parts bound to the model origin follow the origin
     /// bone, normally the skeleton root.</remarks>
-    public static NativePhysicsResult WriteKinematicPhysics(string physPath, string smdPath, string referencePath, IReadOnlyList<string> boneNames, string rootBone, string originBone = "", double compilerYaw = 0.0)
+    /// <param name="fuseJoints">Accepts jointed and soft bodies and fuses them like any others, dropping the joints with a warning.
+    /// Off, a jointed model is refused, because only a ragdoll can keep its joints.</param>
+    public static NativePhysicsResult WriteKinematicPhysics(string physPath, string smdPath, string referencePath, IReadOnlyList<string> boneNames, string rootBone, string originBone = "", double compilerYaw = 0.0, bool fuseJoints = false)
     {
         var compiler = SmdSkeleton.CompilerTurn(compilerYaw);
         var (header, parents) = ReferenceHeader(referencePath, boneNames);
         var documents = Kv3.ParseDocuments(File.ReadAllText(physPath));
         if (documents.Count != 1) throw new NativePhysicsException("Expected one Source 2 PHYS aggregate");
         var document = documents[0];
-        var parts = SourceParts(document, boneNames, rootBone, originBone);
+        var parts = SourceParts(document, boneNames, rootBone, originBone, fuseJoints);
+        var joints = document.Get("m_joints").Arr().Count + document.Get("m_constraints2").Arr().Count;
         var physicalBones = parts.Select(part => part.Joint).ToHashSet();
         var ancestors = physicalBones.ToDictionary(joint => joint, joint => PhysicalAncestor(joint, parents, physicalBones));
         var independent = parts.Where(part => ancestors[part.Joint] is null).Select(part => part.Bone).ToList();
@@ -278,6 +281,8 @@ public static partial class NativePhysics
             "Source 2 kinematic parts are merged into one collision solid in the bind pose, so collision does not follow animated parts."
         };
         if (parts.Count == 1) warnings.Clear();
+        if (document.Get("m_pFeModel").Bool()) warnings.Add("The Source 2 soft body is dropped, because Source 1 props cannot bend; the model keeps its bind pose.");
+        if (joints > 0) warnings.Add($"{joints} Source 2 physics joints are dropped, because a prop is one rigid body; port the model as a ragdoll to keep them.");
         var rootJoint = parts.First(part => Fold(part.Bone) == Fold(rootBone)).Joint;
         foreach (var part in parts)
         {
@@ -338,7 +343,7 @@ public static partial class NativePhysics
             ["hull_count"] = hullCount,
             ["part_bones"] = Strings(parts.Select(part => part.Bone)),
             ["root_bone"] = rootBone,
-            ["source_joint_count"] = 0,
+            ["source_joint_count"] = joints,
             ["independent_bodies"] = Strings(independent),
             ["constrained_bodies"] = new JsonArray(),
             ["source_parented_bodies"] = Strings(parts.Where(part => ancestors[part.Joint] is not null).Select(part => part.Bone)),

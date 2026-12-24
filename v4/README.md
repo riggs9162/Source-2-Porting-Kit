@@ -135,7 +135,8 @@ one, and the job fails if no model produced anything.
 
 **Static prop** adds a separate `<name>_static` model for anything with
 no physics or a single rigid body; ragdolls and other articulated models are left
-out. It compiles with `$staticprop`, bakes normal detail into its base textures and
+out. Setting the model type to prop takes jointed models too, such as a mattress or
+pillow, and freezes them in their bind pose. It compiles with `$staticprop`, bakes normal detail into its base textures and
 omits `$bumpmap`, `$normalmap` and `$phong` from every skin, because any one of them
 makes the engine discard the vertex lighting VRAD baked. Cubemap reflections,
 reflection masks, metal darkening, opacity, tint and emission stay. Its materials

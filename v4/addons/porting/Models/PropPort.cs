@@ -56,11 +56,13 @@ public static partial class PropPort
 
     /// <summary>Whether a model may also ship as a separate static prop.</summary>
     /// <remarks>Only a model with no physics, or one rigid body, can stand still without losing behaviour. Multiple
-    /// articulated bodies, as on a ragdoll, have no static form.</remarks>
-    public static bool StaticEligible(string glbPath)
+    /// articulated bodies, as on a ragdoll, have no static form unless the port asks for a prop: a mattress or pillow
+    /// that bends in Source 2 then stands still in its bind pose.</remarks>
+    /// <param name="forcedProp">Whether the port's model type is set to prop, rather than detected.</param>
+    public static bool StaticEligible(string glbPath, bool forcedProp = false)
     {
         var documents = PhysicsDocuments(glbPath);
-        if (documents.Any(item => item.Get("m_joints").Bool() || item.Get("m_constraints2").Bool())) return false;
+        if (documents.Any(item => item.Get("m_joints").Bool() || item.Get("m_constraints2").Bool())) return forcedProp;
         return documents.Sum(item => item.Get("m_parts").Arr().Count) <= 1;
     }
 
@@ -241,6 +243,8 @@ public static partial class PropPort
     {
         var mass = AuthoredMass(modelSet.RenderPath);
         var planWarnings = new List<string>();
+        if (PhysicsDocuments(modelSet.RenderPath).Any(item => item.Get("m_joints").Bool() || item.Get("m_constraints2").Bool()))
+            planWarnings.Add("The source is jointed, so it bends in Source 2; this form is rigid and keeps the bind pose.");
         var plan = File.Exists(Path.ChangeExtension(modelSet.RenderPath, ".fidelity.json")) ? PropBodygroups.Plan(ModelFidelity.Load(modelSet.RenderPath), planWarnings) : null;
         if (plan is not null)
         {

@@ -202,13 +202,14 @@ public static partial class NativePort
         return triangles;
     }
 
-    private static JsonObject? BoundPhysics(string physPath)
+    /// <param name="fuseJoints">Accepts jointed bodies, for a prop whose collision is fused into one rigid solid anyway.</param>
+    private static JsonObject? BoundPhysics(string physPath, bool fuseJoints)
     {
         if (!File.Exists(physPath)) return null;
         JsonObject? bound = null;
         foreach (var document in Kv3.ParseDocuments(PythonText.ReadBomless(physPath)))
         {
-            if (document.Get("m_joints").Bool()) throw new InvalidDataException("Source 2 physics joints require explicit constraint conversion");
+            if (!fuseJoints && document.Get("m_joints").Bool()) throw new InvalidDataException("Source 2 physics joints require explicit constraint conversion");
             if (!document.Get("m_boneNames").Bool()) continue;
             if (bound is not null) throw new InvalidDataException("Multiple bone-bound physics aggregates need explicit composition");
             bound = document;
@@ -257,7 +258,7 @@ public static partial class NativePort
             while (taken.Contains(originBone.ToLowerInvariant())) originBone += "_";
         }
         var physPath = Path.Combine(Path.GetDirectoryName(glbPath) ?? "", stem + "_phys.txt");
-        var boundPhysics = BoundPhysics(physPath);
+        var boundPhysics = BoundPhysics(physPath, options.DynamicProp);
         var nativeRoot = skin.Joints[skin.RootIndex].Name;
         var compilerRoot = boundPhysics is not null ? KinematicRoot(boundPhysics, skin) : nativeRoot;
         var lodManifest = Path.ChangeExtension(glbPath, ".lods.json");
@@ -331,7 +332,7 @@ public static partial class NativePort
         if (boundPhysics is not null)
         {
             var physicsSmd = Path.Combine(outDir, $"{stem}_physics.smd");
-            var physics = NativePhysics.WriteKinematicPhysics(physPath, physicsSmd, reference, skin.JointNames, compilerRoot, nativeRoot, CompilerBasisYaw);
+            var physics = NativePhysics.WriteKinematicPhysics(physPath, physicsSmd, reference, skin.JointNames, compilerRoot, nativeRoot, CompilerBasisYaw, options.DynamicProp);
             collision = string.Join('\n', physics.QcLines) + "\n";
             result.Physics = physics.Report;
             result.Warnings.AddRange(physics.Warnings);
