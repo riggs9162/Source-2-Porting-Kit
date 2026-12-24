@@ -133,6 +133,8 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
         {
             var expected = Path.Combine(extraction, "modelsrc", Path.ChangeExtension(asset.Resource, ".glb").Replace('/', Path.DirectorySeparatorChar));
             if (File.Exists(expected)) return expected;
+            var laidOut = Path.Combine(extraction, "modelsrc", asset.Relative.Replace('/', Path.DirectorySeparatorChar) + ".glb");
+            if (File.Exists(laidOut)) return laidOut;
         }
         var stem = Path.GetFileNameWithoutExtension(asset.Resource.Length > 0 ? asset.Resource : asset.Source);
         var selected = Directory.Exists(extraction) ? Directory.GetFiles(extraction, "*.glb", SearchOption.AllDirectories).Where(path => Path.GetFileNameWithoutExtension(path) == stem).ToList() : [];
