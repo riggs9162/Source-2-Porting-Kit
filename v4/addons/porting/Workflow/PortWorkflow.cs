@@ -434,8 +434,10 @@ public static class PortWorkflow
         IReadOnlyList<(string Key, string Kind, PortAsset? Asset, string[] Dependencies)> queue) =>
         stage.Kind == "package" ? queue.All(other => other.Kind is "package" or "install" || done.Contains(other.Key)) : stage.Dependencies.All(done.Contains);
 
-    /// <summary>Runs the queue with at most <paramref name="concurrency"/> stages in flight and one extraction at a time.</summary>
-    /// <remarks>A cancellation stops new stages from starting, lets the running ones finish or stop, then surfaces.</remarks>
+    /// <summary>Runs the queue with at most <paramref name="concurrency"/> stages in flight, plus one extraction beside them.</summary>
+    /// <remarks>An extraction mostly waits for the viewer, so it does not take a slot from the models being converted. With a
+    /// concurrency of 1 everything still runs one at a time.
+    /// A cancellation stops new stages from starting, lets the running ones finish or stop, then surfaces.</remarks>
     private static async Task Schedule(List<(string Key, string Kind, PortAsset? Asset, string[] Dependencies)> queue, StageRun run, int concurrency, Action<int, int>? progress)
     {
         var waiting = new List<(string Key, string Kind, PortAsset? Asset, string[] Dependencies)>(queue);
@@ -444,11 +446,12 @@ public static class PortWorkflow
         Exception? failure = null;
         while (waiting.Count > 0 || active.Count > 0)
         {
-            while (failure is null && !run.Context.Token.IsCancellationRequested && active.Count < concurrency)
+            while (failure is null && !run.Context.Token.IsCancellationRequested)
             {
                 var extracting = active.Values.Any(stage => stage.Kind == "extract");
-                var index = extracting ? -1 : waiting.FindIndex(stage => stage.Kind == "extract" && Ready(stage, done, queue));
-                if (index < 0) index = waiting.FindIndex(stage => stage.Kind != "extract" && Ready(stage, done, queue));
+                var lanes = concurrency > 1 ? active.Values.Count(stage => stage.Kind != "extract") : active.Count;
+                var index = extracting || concurrency == 1 && lanes > 0 ? -1 : waiting.FindIndex(stage => stage.Kind == "extract" && Ready(stage, done, queue));
+                if (index < 0 && lanes < concurrency) index = waiting.FindIndex(stage => stage.Kind != "extract" && Ready(stage, done, queue));
                 if (index < 0) break;
                 var next = waiting[index];
                 waiting.RemoveAt(index);
