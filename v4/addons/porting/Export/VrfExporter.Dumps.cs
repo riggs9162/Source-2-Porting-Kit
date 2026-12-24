@@ -17,6 +17,10 @@ public static partial class VrfExporter
     [GeneratedRegex(@"^\[\d+/\d+\]\s+(\S+\.vmdl_c)\s*$", RegexOptions.Multiline)]
     private static partial Regex DumpHeader();
 
+    /// <summary>The per-file header of a material dump, capturing the reference form of its path.</summary>
+    [GeneratedRegex(@"^\[\d+/\d+\]\s+(\S+\.vmat)_c\s*$", RegexOptions.Multiline)]
+    private static partial Regex MaterialHeader();
+
     /// <summary>One <c>m_materialGroups</c> entry: a name followed shortly by its material array.</summary>
     [GeneratedRegex(@"m_name\s*=\s*""(?<name>[^""]*)""[^{]*?m_materials\s*=\s*\[(?<mats>[^\]]*)\]", RegexOptions.Singleline)]
     private static partial Regex MaterialGroup();
@@ -94,6 +98,41 @@ public static partial class VrfExporter
         return failed > 0 && outputs.Count == 0 ? null : string.Join('\n', outputs);
     }
 
+    /// <summary>Returns a block's dump from a combined read, or runs the viewer for it.</summary>
+    private static async Task<string?> BlockAsync(string executable, string input, string vpkFilepath, string block, PortContext context, IReadOnlyDictionary<string, string>? ready) =>
+        ready is not null && ready.TryGetValue(block, out var text) ? text : await RunBlockDumpAsync(executable, input, vpkFilepath, "vmdl_c", block, context);
+
+    /// <summary>Reads every block one model's export needs in a single viewer run.</summary>
+    /// <returns>Null when the read failed, so each block is read on its own.</returns>
+    private static async Task<Dictionary<string, string>?> ReadModelBlocksAsync(string executable, string input, string model, bool animations, PortContext context)
+    {
+        List<string> blocks = ["RERL", "DATA", "MDAT", .. animations ? new[] { "ANIM", "ASEQ" } : [], "PHYS", "CTRL", "MRPH"];
+        var text = await RunBlockDumpAsync(executable, input, model, "vmdl_c", string.Join(',', blocks), context);
+        return text is null ? null : BlockDumps.Split(text, blocks);
+    }
+
+    /// <summary>Lists the resources each material references, asking the viewer only about materials no earlier export read.</summary>
+    private static async Task<List<string>> MaterialReferencesAsync(string executable, string input, IReadOnlyList<string> prefixes, List<string> materials, ResourceExports? resources, PortContext context)
+    {
+        if (resources is null) return await DumpRerlAsync(executable, input, string.Join(',', MergeFilters(prefixes, materials)), "vmat_c", context);
+        var unknown = materials.Where(material => resources.References(material) is null).ToList();
+        if (unknown.Count > 0)
+        {
+            var dump = await RunBlockDumpAsync(executable, input, string.Join(',', MergeFilters(prefixes, unknown)), "vmat_c", "RERL", context) ?? "";
+            var headers = MaterialHeader().Matches(dump);
+            for (var index = 0; index < headers.Count; index++)
+            {
+                var start = headers[index].Index + headers[index].Length;
+                var end = index + 1 < headers.Count ? headers[index + 1].Index : dump.Length;
+                resources.RememberReferences(headers[index].Groups[1].Value.Replace('\\', '/'), References(dump[start..end]));
+            }
+        }
+        return materials.SelectMany(material => resources.References(material) ?? []).Distinct().ToList();
+    }
+
+    private static List<string> References(string dump) =>
+        ReferencePath().Matches(dump).Select(match => match.Groups[1].Value.Replace('\\', '/')).Distinct().ToList();
+
     /// <summary>Lists the resources the matching entries reference, in source-extension form.</summary>
     /// <remarks>Safe on failure: an unreadable dump logs and yields nothing.</remarks>
     public static async Task<List<string>> DumpRerlAsync(string executable, string input, string vpkFilepath, string entityFilter, PortContext context)
@@ -104,7 +143,7 @@ public static partial class VrfExporter
             context.Log("RERL pre-pass failed; continuing without references");
             return [];
         }
-        return ReferencePath().Matches(output).Select(match => match.Groups[1].Value.Replace('\\', '/')).Distinct().ToList();
+        return References(output);
     }
 
     /// <summary>Splits a multi-model dump by file header, retaining all repeated MDAT blocks.</summary>
@@ -177,10 +216,10 @@ public static partial class VrfExporter
     /// <remarks>Per-bone shapes, bind poses and joints with real limits survive only here, not in the merged physics
     /// glTF. Models without real parts are dropped; their empty blocks would confuse the collision stage.
     /// Safe on failure: an unreadable dump logs and yields nothing.</remarks>
-    public static async Task<Dictionary<string, string>> DumpPhysBlocksAsync(string executable, string input, string vpkFilepath, PortContext context)
+    public static async Task<Dictionary<string, string>> DumpPhysBlocksAsync(string executable, string input, string vpkFilepath, PortContext context, IReadOnlyDictionary<string, string>? ready = null)
     {
         context.Log("Dumping physics (PHYS) blocks via `-b PHYS`...");
-        var output = await RunBlockDumpAsync(executable, input, vpkFilepath, "vmdl_c", "PHYS", context);
+        var output = await BlockAsync(executable, input, vpkFilepath, "PHYS", context, ready);
         if (output is null)
         {
             context.Log("PHYS dump failed; continuing without physics data");
@@ -194,15 +233,16 @@ public static partial class VrfExporter
     /// <param name="dataDump">A DATA dump already in hand, reused instead of running the viewer again.</param>
     /// <param name="includeAnimations">False reads only DATA and MDAT.</param>
     /// <param name="blockDumps">Receives the split dumps so the caller can store them.</param>
+    /// <param name="ready">Dumps a combined read already holds, by block.</param>
     public static async Task<Dictionary<string, ModelMetadata>> DumpModelMetadataAsync(string executable, string input, string vpkFilepath, PortContext context,
-        string? dataDump = null, bool includeAnimations = true, Dictionary<string, Dictionary<string, string>>? blockDumps = null)
+        string? dataDump = null, bool includeAnimations = true, Dictionary<string, Dictionary<string, string>>? blockDumps = null, IReadOnlyDictionary<string, string>? ready = null)
     {
         context.Log("Reading authored hitboxes, attachments and animation metadata...");
         var fallback = PathText.Suffix(input).Equals(".vmdl_c", StringComparison.OrdinalIgnoreCase) ? Path.GetFileName(input) : "";
         var dumps = new Dictionary<string, Dictionary<string, string>>();
         foreach (var block in includeAnimations ? new[] { "DATA", "MDAT", "ANIM", "ASEQ" } : ["DATA", "MDAT"])
         {
-            var text = block == "DATA" && dataDump is not null ? dataDump : await RunBlockDumpAsync(executable, input, vpkFilepath, "vmdl_c", block, context);
+            var text = block == "DATA" && dataDump is not null ? dataDump : await BlockAsync(executable, input, vpkFilepath, block, context, ready);
             dumps[block] = ModelDumpSections(text ?? "", fallback);
             if (block == "DATA" && dumps[block].Count == 1) fallback = dumps[block].Keys.First();
         }

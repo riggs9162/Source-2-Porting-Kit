@@ -41,6 +41,10 @@ public sealed record VrfExportOptions
     /// <summary>Fully checks a native LOD mesh. Only needed when a decompile fails in animation extraction; without
     /// it such a model keeps its glTF and sidecars but loses its lower LODs, with a warning.</summary>
     public Action<string>? NativeLodValidator { get; init; }
+
+    /// <summary>Materials and textures earlier exports of the same archive already wrote, to reuse instead of decoding again.
+    /// Null exports everything. Only used with one thread, where the viewer's output order says which image is whose.</summary>
+    public ResourceExports? Resources { get; init; }
 }
 
 /// <summary>Drives Source2Viewer-CLI and writes every sidecar the later stages read.</summary>

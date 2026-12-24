@@ -199,7 +199,8 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
         {
             VpkFilepaths = asset.Resource.Length > 0 ? [asset.Resource] : [], Threads = 1, IncludeAnimations = animations, ComposeAdditive = animations,
             AnimationList = animations ? AnimationNames(options) : [],
-            NativeLodValidator = RagdollAppearance.ValidateNativeLodMesh
+            NativeLodValidator = RagdollAppearance.ValidateNativeLodMesh,
+            Resources = options.SharedCache.Length > 0 && asset.Resource.Length > 0 ? ResourceExports.For(options.SharedCache, PortWorkflow.SourceStamp(asset, Exporter(options))) : null
         };
         var code = await PackReads.RunAsync(() => VrfExporter.RunExportAsync(Exporter(options), asset.Source, destination, export, context), context.Token);
         context.Check();

@@ -20,8 +20,15 @@ public static partial class VrfExporter
         var staging = Path.Combine(destination, ".vrf_staging");
         DeleteTree(staging);
         Directory.CreateDirectory(staging);
-        var (extraFilters, references) = IsVpk(source) && paths.Count > 0 ? await ResolveReferencesAsync(executable, source, paths, options.Mode, context) : ([], []);
-        var code = await RunPassesAsync(BuildCommand(executable, source, staging, options, extraFilters), context);
+        var resources = options.Mode == "models" && options.Threads == 1 ? options.Resources : null;
+        var blocks = options.Mode == "models" && IsVpk(source) && paths.Count == 1 && paths[0].EndsWith(".vmdl_c", StringComparison.OrdinalIgnoreCase)
+            ? await ReadModelBlocksAsync(executable, source, paths[0], options.IncludeAnimations, context) : null;
+        var (extraFilters, references) = IsVpk(source) && paths.Count > 0 ? await ResolveReferencesAsync(executable, source, paths, options.Mode, context, blocks, resources) : ([], []);
+        var reused = resources is null ? [] : extraFilters.Where(resources.Has).Where(reference => resources.Restore(reference, staging)).ToHashSet(StringComparer.Ordinal);
+        if (reused.Count > 0) context.Log($"Reusing {reused.Count} material(s) and texture(s) an earlier model already exported");
+        var written = resources is null ? null : new List<string>();
+        var code = await RunPassesAsync(BuildCommand(executable, source, staging, options, extraFilters.Where(reference => !reused.Contains(reference))), context, written);
+        if (code == 0 && written is not null) resources!.Remember(staging, written, extraFilters);
         if (code != 0)
         {
             context.Log($"VRF exited with code {code}");
@@ -39,7 +46,7 @@ public static partial class VrfExporter
             if (options.FlattenMaterialsRoot) context.Log("Flatten-to-root enabled: stray images will be swept into materialsrc/ root (stray-image option overridden)");
             else if (!options.KeepStrayImages) PurgeStrayImagesNextToGltf(staging, context);
             else context.Log("Skipping stray-image cleanup (keep_stray_images=True)");
-            if (IsVpk(source) && paths.Count > 0) await WriteModelSidecarsAsync(executable, source, staging, options, context);
+            if (IsVpk(source) && paths.Count > 0) await WriteModelSidecarsAsync(executable, source, staging, options, context, blocks);
         }
         var packages = DetectNestedPackageDirs(staging);
         HoistInnerMaterialsToTop(staging, context);
@@ -61,7 +68,8 @@ public static partial class VrfExporter
     /// to parent folders would pull every unrelated texture sharing the VMAT's folder. Materials under the requested
     /// paths are already targets, so only out-of-tree ones are named, which also keeps the command line short.</remarks>
     /// <returns>The out-of-tree references to add to the filter, and every reference found.</returns>
-    private static async Task<(List<string> Extra, List<string> All)> ResolveReferencesAsync(string executable, string source, IReadOnlyList<string> paths, string mode, PortContext context)
+    private static async Task<(List<string> Extra, List<string> All)> ResolveReferencesAsync(string executable, string source, IReadOnlyList<string> paths, string mode, PortContext context,
+        IReadOnlyDictionary<string, string>? blocks = null, ResourceExports? resources = null)
     {
         var prefixes = ExpandVpkFilters(paths);
         var joined = string.Join(',', prefixes);
@@ -69,13 +77,13 @@ public static partial class VrfExporter
         if (mode == "models")
         {
             context.Log("Resolving model references via `-b RERL`...");
-            var first = await DumpRerlAsync(executable, source, joined, "vmdl_c", context);
+            var first = blocks is null ? await DumpRerlAsync(executable, source, joined, "vmdl_c", context) : References(blocks["RERL"]);
             var materials = first.Where(reference => reference.EndsWith(".vmat", StringComparison.OrdinalIgnoreCase)).ToList();
             var second = new List<string>();
             if (materials.Count > 0)
             {
                 context.Log($"Resolving texture references from {materials.Count} material(s)...");
-                second = await DumpRerlAsync(executable, source, string.Join(',', MergeFilters(prefixes, materials)), "vmat_c", context);
+                second = await MaterialReferencesAsync(executable, source, prefixes, materials, resources, context);
             }
             references = first.Concat(second).Distinct().ToList();
         }
@@ -154,7 +162,7 @@ public static partial class VrfExporter
 
     /// <summary>Runs an export, spreading a filter list too long for one command line across several passes.</summary>
     /// <remarks>Passes write into the same staging folder and their outputs are per file, so they compose.</remarks>
-    private static async Task<int> RunPassesAsync(List<string> arguments, PortContext context)
+    private static async Task<int> RunPassesAsync(List<string> arguments, PortContext context, List<string>? written = null)
     {
         var commands = new List<List<string>> { arguments };
         var at = arguments.IndexOf("-f");
@@ -173,11 +181,11 @@ public static partial class VrfExporter
         for (var pass = 0; pass < commands.Count; pass++)
         {
             if (commands.Count > 1) context.Log($"Export pass {pass + 1}/{commands.Count}");
-            var result = await StreamAsync(commands[pass], context);
+            var result = await StreamAsync(commands[pass], context, written);
             for (var retry = 1; result.Code != 0 && result.Contended && retry <= ContentionRetries; retry++)
             {
                 context.Log($"Source 2 Viewer collided with itself writing a file; exporting again ({retry}/{ContentionRetries})");
-                result = await StreamAsync(commands[pass], context);
+                result = await StreamAsync(commands[pass], context, written);
             }
             code = code != 0 ? code : result.Code;
         }
@@ -192,7 +200,7 @@ public static partial class VrfExporter
     /// the same shared image, such as <c>physics_world.png</c>, at once. The loser fails with a sharing violation and the
     /// whole export exits non-zero, so <see cref="RunPassesAsync"/> runs such a pass again.</remarks>
     /// <returns>The exit code, and whether the viewer reported a file another process was using.</returns>
-    private static async Task<(int Code, bool Contended)> StreamAsync(IReadOnlyList<string> arguments, PortContext context)
+    private static async Task<(int Code, bool Contended)> StreamAsync(IReadOnlyList<string> arguments, PortContext context, List<string>? written = null)
     {
         context.Check();
         context.Log("Running: " + PathText.Format(arguments));
@@ -202,6 +210,7 @@ public static partial class VrfExporter
             var result = await context.Processes.RunAsync(new(arguments[0], arguments.Skip(1).ToArray()), line =>
             {
                 contended |= line.Text.Contains("because it is being used by another process", StringComparison.Ordinal);
+                if (written is not null && ResourceExports.WrittenFile(line.Text) is { } file) written.Add(file);
                 context.Log(line.Text);
             }, context.Token);
             return (result.ExitCode, contended);
@@ -216,23 +225,24 @@ public static partial class VrfExporter
     /// <remarks>Material groups become Source 1 texture groups. The PHYS text holds the real per-bone shapes and joint
     /// limits the merged physics glTF loses. A model whose fidelity data cannot be read keeps its glTF and only loses
     /// the fidelity sidecar, with a warning.</remarks>
-    private static async Task WriteModelSidecarsAsync(string executable, string source, string staging, VrfExportOptions options, PortContext context)
+    private static async Task WriteModelSidecarsAsync(string executable, string source, string staging, VrfExportOptions options, PortContext context,
+        IReadOnlyDictionary<string, string>? ready = null)
     {
         var filter = string.Join(',', ExpandVpkFilters(options.VpkFilepaths));
-        var dataDump = await RunBlockDumpAsync(executable, source, filter, "vmdl_c", "DATA", context);
+        var dataDump = await BlockAsync(executable, source, filter, "DATA", context, ready);
         var groups = ParseMaterialGroups(dataDump ?? "");
         if (groups.Count > 0) WriteSkinSidecars(staging, groups, context);
         var metadataDumps = new Dictionary<string, Dictionary<string, string>>();
-        var metadata = await DumpModelMetadataAsync(executable, source, filter, context, dataDump, options.IncludeAnimations, metadataDumps);
+        var metadata = await DumpModelMetadataAsync(executable, source, filter, context, dataDump, options.IncludeAnimations, metadataDumps, ready);
         if (metadata.Count > 0) WriteMetadataSidecars(staging, metadata, context);
-        var physics = await DumpPhysBlocksAsync(executable, source, filter, context);
+        var physics = await DumpPhysBlocksAsync(executable, source, filter, context, ready);
         if (physics.Count > 0) WritePhysSidecars(staging, physics, context);
         var dumps = new Dictionary<string, Dictionary<string, string>>
         {
             ["DATA"] = ModelDumpSections(dataDump ?? ""), ["PHYS"] = physics, ["MDAT"] = metadataDumps.GetValueOrDefault("MDAT") ?? []
         };
         foreach (var block in new[] { "CTRL", "MRPH" })
-            dumps[block] = ModelDumpSections(await RunBlockDumpAsync(executable, source, filter, "vmdl_c", block, context) ?? "");
+            dumps[block] = ModelDumpSections(await BlockAsync(executable, source, filter, block, context, ready) ?? "");
         foreach (var resource in dumps["DATA"].Keys)
         {
             var model = Path.Combine(staging, PathText.Native(Path.ChangeExtension(resource, ".glb")));
