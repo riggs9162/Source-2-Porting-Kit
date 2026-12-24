@@ -54,6 +54,7 @@ public sealed class SoundscapePortTool : ITool
             new("lua_name", "Lua file name", ParameterKind.Text, "ports_sound_events", Description: "Written as lua/autorun/<name>.lua."),
             new("fold_surround", "Fold surround beds to their front pair", ParameterKind.Boolean, "true", Description: "Source 1 soundscapes have no rear channels and would play them as extra front layers."),
             new("mono", "Mix the sounds down to mono", ParameterKind.Boolean, "false", Description: "For events that entities play, such as doors. Source 1 plays a stereo sound without placing it in the world. Leave it off for soundscape beds, which should stay stereo."),
+            new("one_shot", "Play loops once, for milliseconds", ParameterKind.Integer, "0", Minimum: 0, Maximum: 60000, Description: "Writes every looping sound without its loop, cut to this length and faded out. For events that entities play, such as a door's swing: 750 fits a quarter turn at speed 120. 0 keeps loops, which soundscape beds need."),
             new("port_sounds", "Port the sounds", ParameterKind.Boolean, "true", Description: "Off writes only the script and the Lua definitions."),
             new("manifest", "Soundscape manifest", ParameterKind.Choice, "none", Description: "Merge writes Garry's Mod's own manifest with this script added, for scripts that are not named after a map. Only one addon can do this at a time.", Choices: ["none", "merge"]),
             new("gmod", "Garry's Mod game folder", ParameterKind.Directory, Description: "The garrysmod folder. Needed to merge the manifest."),
@@ -131,7 +132,7 @@ public sealed class SoundscapePortTool : ITool
                     }
                     else
                     {
-                        outcome = await porter.PortAsync(path, destination, !timedOnly, arguments.Boolean("mono"), cancellationToken);
+                        outcome = await porter.PortAsync(path, destination, !timedOnly, arguments.Boolean("mono"), arguments.Integer("one_shot"), cancellationToken);
                         finished[path] = (destination, outcome);
                     }
                 }

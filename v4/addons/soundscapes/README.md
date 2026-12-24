@@ -41,6 +41,10 @@ For sound events that entities play, such as doors, name them under **Extra soun
 events** and tick **Mix the sounds down to mono**. Source 1 plays a stereo sound without
 placing it in the world. Leave it off for soundscape beds.
 
+A door's movement sound is a loop in Alyx, and it can keep playing after the door has
+closed. Set **Play loops once, for milliseconds** to `750`, the time a door takes for a
+quarter turn at speed 120, and it is written as a short sound that fades out by itself.
+
 Sounds need ffmpeg, because Half-Life: Alyx stores most of them as MP3. Set its path
 under **Settings**, or put it on PATH.
 

@@ -18,13 +18,15 @@ public sealed class AudioPorter(GameSource source, IProcessRunner processes, Fun
     /// <param name="destination">The WAV file to write.</param>
     /// <param name="allowLoop">False for a sound only random rules use, which must stop on its own.</param>
     /// <param name="mono">Mixes the sound down to one channel, so Source 1 can place it in the world.</param>
-    public async Task<SoundOutcome> PortAsync(string path, string destination, bool allowLoop, bool mono, CancellationToken cancellationToken)
+    /// <param name="oneShot">Writes a sound that loops as one that plays once, for this many milliseconds. 0 keeps the loop.</param>
+    public async Task<SoundOutcome> PortAsync(string path, string destination, bool allowLoop, bool mono, int oneShot, CancellationToken cancellationToken)
     {
         if (source.ReadSound(path) is not var (bytes, extension)) return new(false, false, "the source does not hold this sound");
         var sound = await decoder.DecodeAsync(bytes, extension, cancellationToken);
         if (sound is null) return new(false, false, "the sound could not be decoded");
-        var loop = allowLoop && sound.Loops;
-        WaveFile.Write(destination, mono ? sound.Audio.Mono() : sound.Audio, loop ? sound.LoopStart : -1, loop ? sound.LoopEnd : 0);
+        var loop = allowLoop && sound.Loops && oneShot <= 0;
+        var audio = sound.Loops ? sound.Audio.OneShot(oneShot) : sound.Audio;
+        WaveFile.Write(destination, mono ? audio.Mono() : audio, loop ? sound.LoopStart : -1, loop ? sound.LoopEnd : 0);
         return new(true, loop);
     }
 

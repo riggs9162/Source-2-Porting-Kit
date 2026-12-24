@@ -20,6 +20,27 @@ public sealed record WaveAudio(int SampleRate, int Channels, int BitsPerSample, 
         return this with { Samples = samples };
     }
 
+    /// <summary>Cuts the audio to a length and fades its last third out, so a sound made to loop ends without a click.</summary>
+    /// <param name="milliseconds">The longest the result may play. Shorter audio keeps its length and still fades.</param>
+    public WaveAudio OneShot(int milliseconds)
+    {
+        if (milliseconds <= 0 || Frames == 0 || BitsPerSample is not (8 or 16)) return this;
+        var frames = (int)Math.Clamp((long)SampleRate * milliseconds / 1000, 1, Frames);
+        var samples = Samples.AsSpan(0, frames * FrameLength).ToArray();
+        var fade = Math.Max(1, frames / 3);
+        for (var frame = frames - fade; frame < frames; frame++)
+        {
+            var gain = (frames - 1 - frame) / (double)fade;
+            for (var channel = 0; channel < Channels; channel++)
+            {
+                var at = frame * FrameLength + channel * BitsPerSample / 8;
+                if (BitsPerSample == 8) samples[at] = (byte)(128 + (samples[at] - 128) * gain);
+                else BinaryPrimitives.WriteInt16LittleEndian(samples.AsSpan(at), (short)(BinaryPrimitives.ReadInt16LittleEndian(samples.AsSpan(at)) * gain));
+            }
+        }
+        return this with { Samples = samples };
+    }
+
     /// <summary>Averages every channel into one.</summary>
     /// <remarks>Source 1 only places a sound in the world when it has a single channel.</remarks>
     public WaveAudio Mono()
