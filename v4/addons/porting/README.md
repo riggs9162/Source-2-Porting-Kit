@@ -24,8 +24,8 @@ particle systems from a pack, one system or a whole folder, into one `.pcf` with
 Stages talk through files, in the same layout V3 used: `extracted/<key>/` from the
 export, `modelsrc/<model>/` with a `build.json` describing the sources,
 `staged/<key>/addon/` holding one model's verified payload, and `addon/` built from
-those payloads. A static variant keeps its sources in `modelsrc/<model>/static/`, and a skybox variant in
-`modelsrc/<model>/skybox/`.
+those payloads. A static variant keeps its sources in `modelsrc/<model>/static/`, a skybox variant in
+`modelsrc/<model>/skybox/`, and a door variant in `modelsrc/<model>/door/`.
 
 The tools pass `.state/addons/porting/shared/` as `SharedCache`. Extractions then live in
 `shared/extractions/<key>/`, keyed by the archive, resource, exporter and clip choice rather than the

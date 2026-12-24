@@ -120,8 +120,8 @@ files.
 
 The form is grouped into **Models**, **What to build**, **Where it goes**,
 **Textures**, **Shape and animation**, and **Tools and performance**. Under **What
-to build**, four ticks choose the forms to make: **Regular model**, **Static prop**,
-**Skybox prop** and **Playermodel**. Tick any combination, but at least one. Each
+to build**, five ticks choose the forms to make: **Regular model**, **Static prop**,
+**Skybox prop**, **Working door** and **Playermodel**. Tick any combination, but at least one. Each
 form's texture size shows only while its tick is on, and **Skybox prop** also shows
 the **Skybox scale**. The line beside **Run** says what the run will build, or what
 is still missing.
@@ -129,7 +129,7 @@ is still missing.
 Turn **Regular model** off to build only the other ticked forms, for example a static
 prop alone. The regular model's sources are still converted, because the other forms
 are made from them, but its own compile is skipped and its files are not packaged. A
-playermodel still ships the regular materials, which it uses. With the regular model
+playermodel or door still ships the regular materials, which it uses. With the regular model
 off, a model that no ticked form fits produces nothing: the log warns and names each
 one, and the job fails if no model produced anything.
 
@@ -150,6 +150,15 @@ playable map. It has no collision, never sways in the wind (tree sway moves vert
 by world distances the shrink would exaggerate), and keeps its materials in their own
 `<namespace>_skybox` folder at their own texture size, an eighth of native by default.
 A failed skybox build never affects the regular or static model.
+
+**Working door** adds a separate `<name>_door` model for Half-Life: Alyx door slabs, ready
+for a `prop_door_rotating`. Alyx spawns its door handles from code, so the slab alone has
+none; this form fits the same handle to both sides, as the bodygroup that `hardware` 1
+shows, with its open and locked animations. The model runs along +Y from its hinge like a
+stock door, so it takes the angles of the Alyx door it replaces, while the regular and
+static models are turned a quarter from that. One-sided slabs, frames and everything else
+are skipped. The door names its sounds with the **Door sound prefix** in front; port those
+events with the Soundscape port, using the same prefix.
 
 **Playermodel** adds a separate `<name>_pm` model for humanoid characters
 and lists it in the player model menu. It sits on the ValveBiped skeleton, with a
