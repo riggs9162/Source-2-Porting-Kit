@@ -432,7 +432,12 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
         };
         var signature = compiled ? PortWorkflow.SourceStamp(asset, Exporter(options)) : "";
         var legacySignature = compiled && options.SharedCache.Length > 0 ? PortWorkflow.InputSignature(options, [asset]) : "";
-        (MaterialResult Result, MaterialOptions Options) BuildMaterial(VmatEntry entry, string target, (double U, double V) layerScale)
+        (List<string> Notes, string Shader) BuildMaterial(VmatEntry entry, string source, string target, (double U, double V) layerScale)
+        {
+            var identity = signature.Length == 0 || options.SharedCache.Length == 0 ? "" : string.Join('\n', signature, source, folder, target, variant, layerScale, clamp, options.EmitNormal, options.FoliageSway, options.ModelNormals);
+            return BuiltMaterials.GetOrBuild(identity, payload, written, context, () => ConvertMaterial(entry, target, layerScale));
+        }
+        (MaterialResult Result, string Shader) ConvertMaterial(VmatEntry entry, string target, (double U, double V) layerScale)
         {
             var cut = target.LastIndexOf('/');
             var materialPath = cut >= 0 ? $"{folder}/{target[..cut]}" : folder;
@@ -449,8 +454,7 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
                 DetailBlendFactor = entry.DetailBlendFactor, Unlit = unlit, Shader = unlit ? "UnlitGeneric" : "VertexLitGeneric", NormalStorage = options.ModelNormals
             };
             var result = MaterialBuilder.Build(entry.ToSource(), Path.Combine(payload, "materials", materialPath.Replace('/', Path.DirectorySeparatorChar)), target[(cut + 1)..], materialPath, material, context);
-            written.AddRange(result.Written);
-            return (result, material);
+            return (result, material.Shader);
         }
         foreach (var (relative, path, root) in selected)
         {
@@ -473,16 +477,16 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
             }
             if (!entry.Buildable) throw new InvalidDataException($"No resolved base color for {path}");
             var target = Resources.UnderRoot(folder, Resources.Relative(required.Get(relative).Str(relative)));
-            var (result, material) = BuildMaterial(entry, target, (1.0, 1.0));
+            var (notes, shader) = BuildMaterial(entry, relative, target, (1.0, 1.0));
             if (report.Get("material_layers").Obj().Any(pair => Resources.Token(pair.Value.Get("source").Str()) == relative))
-                result.Notes.Add($"The faces Source 2 paints with this blend's second layer use {target}{PaintedLayers.Suffix} instead");
+                notes.Add($"The faces Source 2 paints with this blend's second layer use {target}{PaintedLayers.Suffix} instead");
             var unknown = VmatCoverage.UnknownKeys(entry);
             if (unknown.Count > 0) context.Warn($"{relative} ({entry.Shader}) has parameters the kit does not translate yet: {string.Join(", ", unknown)}");
             audits.Add(new JsonObject
             {
                 ["source"] = relative, ["target"] = target, ["status"] = "adapted",
-                ["notes"] = new JsonArray(entry.Warnings.Concat(result.Notes).Select(note => (JsonNode?)note).ToArray()),
-                ["shader"] = entry.Shader, ["target_shader"] = material.Shader, ["coverage"] = VmatCoverage.Report(entry), ["source_provenance"] = provenance
+                ["notes"] = new JsonArray(entry.Warnings.Concat(notes).Select(note => (JsonNode?)note).ToArray()),
+                ["shader"] = entry.Shader, ["target_shader"] = shader, ["coverage"] = VmatCoverage.Report(entry), ["source_provenance"] = provenance
             });
         }
         foreach (var (layer, item) in (door ? [] : report.Get("material_layers").Obj()).OrderBy(pair => pair.Key, StringComparer.Ordinal))
@@ -495,13 +499,13 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
             if (layers.Count != 2 || !layers[1].Buildable) throw new InvalidDataException($"Painted layer {layer} needs a second layer in {source}");
             var entry = layers[1];
             var target = Resources.UnderRoot(folder, Resources.Relative(layer));
-            var (result, material) = BuildMaterial(entry, target, VmatParser.TwoWayLayerScale(path));
+            var (notes, shader) = BuildMaterial(entry, source, target, VmatParser.TwoWayLayerScale(path));
             var faces = item.Get("faces").Int();
             audits.Add(new JsonObject
             {
                 ["source"] = source, ["layer"] = "B", ["target"] = target, ["status"] = "approximated",
-                ["notes"] = new JsonArray(entry.Warnings.Append(PaintedLayerNote(faces)).Concat(result.Notes).Select(note => (JsonNode?)note).ToArray()),
-                ["shader"] = entry.Shader, ["target_shader"] = material.Shader, ["coverage"] = VmatCoverage.Report(entry), ["painted_faces"] = faces,
+                ["notes"] = new JsonArray(entry.Warnings.Append(PaintedLayerNote(faces)).Concat(notes).Select(note => (JsonNode?)note).ToArray()),
+                ["shader"] = entry.Shader, ["target_shader"] = shader, ["coverage"] = VmatCoverage.Report(entry), ["painted_faces"] = faces,
                 ["source_provenance"] = SemanticMaterials.MaterialProvenance(entry)
             });
         }
@@ -586,13 +590,6 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
         return work;
     }
 
-    /// <summary>Compiles, checks and stages exactly this model's runtime files.</summary>
-    public async Task<IReadOnlyList<string>> CompileAsync(WorkflowOptions options, PortAsset asset, ModelVariant variant, PortContext context)
-    {
-        var destination = SourcesFor(options, asset, variant);
-        var payload = WorkflowPaths.Payload(options, asset);
-        var descriptor = Descriptor(destination);
-        var game = Studiomdl.CompilerGame(WorkflowPaths.Project(options), options.Game, payload);
     /// <summary>Compiles a prop again with simpler and simpler collision, returning the QC that worked or null.</summary>
     private static async Task<string?> RetryCollisionAsync(WorkflowOptions options, string qc, string game, PortContext context)
     {
@@ -606,6 +603,13 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
         return null;
     }
 
+    /// <summary>Compiles, checks and stages exactly this model's runtime files.</summary>
+    public async Task<IReadOnlyList<string>> CompileAsync(WorkflowOptions options, PortAsset asset, ModelVariant variant, PortContext context)
+    {
+        var destination = SourcesFor(options, asset, variant);
+        var payload = WorkflowPaths.Payload(options, asset);
+        var descriptor = Descriptor(destination);
+        var game = Studiomdl.CompilerGame(WorkflowPaths.Project(options), options.Game, payload);
         var written = new List<string>();
         var physicsAudits = new JsonArray();
         var modelAudits = new JsonArray();
