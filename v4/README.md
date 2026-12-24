@@ -160,7 +160,7 @@ stock door, so it takes the angles of the Alyx door it replaces, while the regul
 static models are turned a quarter from that. One-sided slabs, frames and everything else
 are skipped. The door names its sounds with the **Door sound prefix** in front; port those
 events with the Soundscape port, using the same prefix and with **Mix the sounds down to
-mono** on. The lever's press is Alyx's own, and its release is slowed down, because Alyx
+mono** on and **Play loops once, for milliseconds** at `750`. The lever's press is Alyx's own, and its release is slowed down, because Alyx
 lets it spring back faster than a Source 1 door can show.
 
 **Playermodel** adds a separate `<name>_pm` model for humanoid characters

@@ -161,7 +161,8 @@ clips, and the sounds in its `door_options`. It takes only slabs from a pack tha
 before every sound event name in the model. The Model port does not port the sounds: give the
 event names in the `door` block of the model's `prop-report.json`, without the prefix, to
 `soundscapes/port` as `events`, with the same text as `event_prefix` and with `mono` on, because
-Source 1 does not place stereo sounds in the world. `loop_animations` takes sequence names to loop, one per
+Source 1 does not place stereo sounds in the world, and with `one_shot` at `750`, so the movement
+loop ends with the swing. `loop_animations` takes sequence names to loop, one per
 line or `*`, and `extra_skins` takes `model: skin, skin` lines that add skins copied
 from a prop's default materials. `texture_sizes` takes `model: size` or
 `model: size, static size` or `model: size, static size, skybox size` lines that

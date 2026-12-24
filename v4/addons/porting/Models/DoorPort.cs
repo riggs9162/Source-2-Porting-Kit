@@ -225,7 +225,7 @@ public static class DoorPort
 
     /// <summary>The <c>$keyvalues</c> block with the door's sounds under every key the entity looks them up by.</summary>
     /// <remarks>Open, close and move sounds are found by skin, and lock sounds by hardware. The move sound is Alyx's loop, which
-    /// Source 1 also starts with the swing and stops at its end.</remarks>
+    /// Source 1 starts with the swing. Its stop at the end is not reliable, so the sound is best ported as a one-shot.</remarks>
     /// <param name="surface">The door's surface property. A skin that names none would make the engine fall back to wood.</param>
     private static List<string> KeyValueLines(IReadOnlyDictionary<string, string> sounds, string prefix, int skins, bool blocksSight, string surface)
     {
