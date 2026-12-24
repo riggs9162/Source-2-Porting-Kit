@@ -142,6 +142,17 @@ public static partial class Studiomdl
         return Directory.Exists(text) ? ResolveGameDirectory(text) : null;
     }
 
+    /// <summary>How long a compile may run before it counts as hung.</summary>
+    /// <remarks>studiomdl can loop forever inside its convex hull builder, and one hung compile holds a slot of the port until
+    /// someone ends it. Time grows with the meshes: the slowest real compile measured took 205 seconds for about 30 MB of SMD, so
+    /// the limit is one minute plus half a minute for each megabyte of sources beside the QC.</remarks>
+    internal static TimeSpan TimeLimit(string qcPath)
+    {
+        var bytes = Directory.EnumerateFiles(Path.GetDirectoryName(Path.GetFullPath(qcPath))!)
+            .Where(path => Path.GetExtension(path).ToLowerInvariant() is ".smd" or ".dmx" or ".vta").Sum(path => new FileInfo(path).Length);
+        return TimeSpan.FromSeconds(60 + 30.0 * bytes / (1 << 20));
+    }
+
     /// <summary>Compiles a QC, true only when studiomdl reports completion and every file agrees.</summary>
     /// <remarks>Exit code 0 is not enough: studiomdl returns it on several failures, so "Completed" must appear
     /// too. Even then a file it could not open keeps its old contents, so checksums are verified afterwards. The
@@ -175,10 +186,16 @@ public static partial class Studiomdl
             else if (lowered.Contains("warning", StringComparison.Ordinal)) context.Log(text, LogLevel.Warning);
         }
         context.Log($"compiling: {studiomdl} -game {runGame} -nop4 {runQc}");
+        var limit = TimeLimit(qcPath);
         ProcessResult result;
         try
         {
-            result = await context.Processes.RunAsync(new(studiomdl, ["-game", runGame, "-nop4", runQc], Path.GetDirectoryName(runQc), null, SdkVariables), Collect, context.Token);
+            result = await context.Processes.RunAsync(new(studiomdl, ["-game", runGame, "-nop4", runQc], Path.GetDirectoryName(runQc), limit, SdkVariables), Collect, context.Token);
+        }
+        catch (TimeoutException)
+        {
+            context.Log($"studiomdl was still running after {Fmt.Fixed(limit.TotalMinutes, 1)} minutes, so it was stopped as hung", LogLevel.Error);
+            return false;
         }
         catch (Exception exception) when (exception is IOException or System.ComponentModel.Win32Exception)
         {

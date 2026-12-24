@@ -590,6 +590,19 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
         var payload = WorkflowPaths.Payload(options, asset);
         var descriptor = Descriptor(destination);
         var game = Studiomdl.CompilerGame(WorkflowPaths.Project(options), options.Game, payload);
+    /// <summary>Compiles a prop again with simpler and simpler collision, returning the QC that worked or null.</summary>
+    private static async Task<string?> RetryCollisionAsync(WorkflowOptions options, string qc, string game, PortContext context)
+    {
+        foreach (var grid in CollisionRetry.Grids)
+        {
+            if (CollisionRetry.Write(qc, grid) is not { } retry) return null;
+            context.Warn($"The compiler could not build this model, so it is compiled again with its collision {CollisionRetry.Describe(grid)}");
+            if (await Studiomdl.CompileQcAsync(retry, options.Compiler, game, context)) return retry;
+            context.Check();
+        }
+        return null;
+    }
+
         var written = new List<string>();
         var physicsAudits = new JsonArray();
         var modelAudits = new JsonArray();
@@ -600,7 +613,7 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
             if (!await Studiomdl.CompileQcAsync(qc, options.Compiler, game, context))
             {
                 context.Check();
-                throw new InvalidDataException($"Compiler failed: {qc}");
+                qc = (descriptor.Get("kind").Str() == "prop" ? await RetryCollisionAsync(options, qc, game, context) : null) ?? throw new InvalidDataException($"Compiler failed: {qc}");
             }
             var mdl = Studiomdl.ModelPathFor(qc, game) ?? throw new InvalidDataException($"The QC names no model: {qc}");
             var geometry = Studiomdl.HasGeometry(qc);
