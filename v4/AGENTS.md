@@ -53,4 +53,8 @@ Use these unless the user says otherwise.
 - Doors: turn `door_variant` on only for the slabs players should open, listed one by one in
   a second run of the same project. The maps' `prop_door_rotating_physics` entities show which
   ones those are. Keep the `hlvr.` sound prefix, because stock Half-Life 2 already owns
-  `DoorHandles.Unlocked1`. The door sound events are already in the Alyx mounts addon.
+  `DoorHandles.Unlocked1`. Their sounds are in the Alyx mounts
+  folder and their Lua is in the `hlvr_doors` addon of Garry's Mod.
+- The Alyx mounts folder is mounted through `mount.cfg`, and Garry's Mod never runs Lua from a
+  mounted folder. Put `lua/` files, such as ported sound events, into an addon under
+  `garrysmod/addons` as well, or nothing registers them.
