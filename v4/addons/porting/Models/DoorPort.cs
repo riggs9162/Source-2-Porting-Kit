@@ -37,6 +37,17 @@ public static class DoorPort
     /// <summary>The Source 1 animation event that makes a door start to swing.</summary>
     private const int DoorOpenEvent = 1;
 
+    /// <summary>The Source 1 animation event with which a client plays a sound. Doors ignore the server's own sound event.</summary>
+    private const int ClientSoundEvent = 5004;
+
+    /// <summary>How many frames the open clip holds the lever down for, and how many it takes to come back up.</summary>
+    /// <remarks>Alyx's clip springs the lever back within 35 milliseconds, because a player's hand normally drives it. A Source 1
+    /// door only updates its animation ten times a second, so that release reads as the lever jumping.</remarks>
+    private const int HoldFrames = 5, ReleaseFrames = 21;
+
+    /// <summary>How many frames before the lever is home its latch clicks.</summary>
+    private const int LatchLead = 5;
+
     /// <summary>The least share of front-facing area the back must have for a slab to count as a whole door.</summary>
     private const double BackShare = 0.5;
 
@@ -44,7 +55,7 @@ public static class DoorPort
     private static readonly Dictionary<string, string> DefaultSounds = new(StringComparer.Ordinal)
     {
         ["opened"] = "DoorMetal.FullyOpened", ["closed"] = "DoorMetal.FullyClosed", ["move"] = "DoorMetal.PhysMovementLp",
-        ["locked_anim"] = "DoorMetal.HandleAutoJiggle", ["unlatch"] = "DoorHandles.Unlocked1"
+        ["locked_anim"] = "DoorMetal.HandleAutoJiggle", ["unlatch"] = "DoorHandles.Unlocked1", ["latch"] = "DoorMetal.HandleLatch"
     };
 
     private sealed record Lever(string Name, GltfDocument Document, GltfSkin Skin, CoordinateMode Coordinates, int Joint, List<GltfClip> Clips);
@@ -176,29 +187,57 @@ public static class DoorPort
         return false;
     }
 
-    /// <summary>Writes one handle clip for both levers and returns the frame each side turns furthest on.</summary>
-    private static int WriteClip(string path, string root, IReadOnlyList<Lever> levers, V3 handle, string clip)
+    private static List<JointPose[]> Sample(Lever lever, string clip) => (lever.Clips.FirstOrDefault(item => item.Name == clip)
+        ?? throw new InvalidDataException($"The door handle has no {clip} animation")).Sample(lever.Skin, Fps).Frames.ToList();
+
+    /// <summary>Writes the open clip for both levers and returns the frames the door starts to swing and the latch clicks on.</summary>
+    /// <remarks>The press is Alyx's. From its lowest point the lever is held, then eased back to rest.</remarks>
+    private static (int Swing, int Latch) WriteOpen(string path, string root, IReadOnlyList<Lever> levers, V3 handle)
     {
-        var clips = levers.Select(lever => (lever.Clips.FirstOrDefault(item => item.Name == clip)
-            ?? throw new InvalidDataException($"The door handle has no {clip} animation")).Sample(lever.Skin, Fps).Frames).ToList();
+        var sampled = levers.Select(lever => Sample(lever, OpenClip)).ToList();
+        Q4 Rest(int side) => levers[side].Skin.Joints[levers[side].Joint].RestRotation;
+        var lowest = Enumerable.Range(0, sampled[0].Count).MinBy(frame => Math.Abs(sampled[0][frame][levers[0].Joint].Rotation.Dot(Rest(0))));
+        var clips = sampled.Select((frames, side) =>
+        {
+            var down = frames[lowest];
+            JointPose[] Turned(double released)
+            {
+                var pose = (JointPose[])down.Clone();
+                pose[levers[side].Joint] = pose[levers[side].Joint] with { Rotation = Blend(down[levers[side].Joint].Rotation, Rest(side), released) };
+                return pose;
+            }
+            return frames.Take(lowest + 1).Concat(Enumerable.Repeat(down, HoldFrames))
+                .Concat(Enumerable.Range(1, ReleaseFrames).Select(frame => Turned(Ease((double)frame / ReleaseFrames)))).ToList();
+        }).ToList();
         using (var output = Fmt.OpenText(path)) WriteSkeleton(output, root, levers, handle, clips);
-        var rest = levers[0].Skin.Joints[levers[0].Joint].RestRotation;
-        return Enumerable.Range(0, clips[0].Count).MinBy(frame => Math.Abs(clips[0][frame][levers[0].Joint].Rotation.Dot(rest)));
+        return (lowest, clips[0].Count - 1 - LatchLead);
+    }
+
+    /// <summary>Starts and stops gently between 0 and 1.</summary>
+    private static double Ease(double t) => t * t * (3.0 - 2.0 * t);
+
+    /// <summary>Turns from one rotation to another along the shorter way.</summary>
+    private static Q4 Blend(Q4 from, Q4 to, double t)
+    {
+        var near = from.Dot(to) < 0 ? -1.0 : 1.0;
+        return new Q4(from.X + (to.X * near - from.X) * t, from.Y + (to.Y * near - from.Y) * t, from.Z + (to.Z * near - from.Z) * t, from.W + (to.W * near - from.W) * t).Normalized();
     }
 
     /// <summary>The <c>$keyvalues</c> block with the door's sounds under every key the entity looks them up by.</summary>
     /// <remarks>Open, close and move sounds are found by skin, and lock sounds by hardware. The move sound is Alyx's loop, which
     /// Source 1 also starts with the swing and stops at its end.</remarks>
-    private static List<string> KeyValueLines(IReadOnlyDictionary<string, string> sounds, string prefix, int skins, bool blocksSight)
+    /// <param name="surface">The door's surface property. A skin that names none would make the engine fall back to wood.</param>
+    private static List<string> KeyValueLines(IReadOnlyDictionary<string, string> sounds, string prefix, int skins, bool blocksSight, string surface)
     {
         string Sound(string key) => $"\"{prefix}{sounds[key]}\"";
         var swing = $"\"open\" {Sound("opened")} \"close\" {Sound("closed")} \"move\" {Sound("move")}";
         var latch = $"\"locked\" {Sound("locked_anim")} \"unlocked\" {Sound("unlatch")}";
+        var material = surface.Length > 0 ? $" \"surfaceprop\" \"{surface}\"" : "";
         return
         [
             "$keyvalues", "{", $"    prop_data {{ \"allowstatic\" \"1\" \"blocklos\" \"{(blocksSight ? 1 : 0)}\" }}", "    door_options", "    {",
             $"        \"defaults\" {{ {swing} {latch} }}",
-            .. Enumerable.Range(0, Math.Max(1, skins)).Select(skin => $"        \"skin{skin}\" {{ {swing} }}"),
+            .. Enumerable.Range(0, Math.Max(1, skins)).Select(skin => $"        \"skin{skin}\" {{ {swing}{material} }}"),
             $"        \"hardware1\" {{ {latch} }}", "    }", "}"
         ];
     }
@@ -230,8 +269,8 @@ public static class DoorPort
         var materials = new HashSet<string>(StringComparer.Ordinal);
         WriteHandles(Source("door_handle.smd"), root, levers, handle, materials);
         using (var output = Fmt.OpenText(Source("door_idle.smd"))) WriteSkeleton(output, root, levers, handle, null);
-        var swing = WriteClip(Source("door_open.smd"), root, levers, handle, OpenClip);
-        WriteClip(Source("door_locked.smd"), root, levers, handle, LockedClip);
+        var (swing, latch) = WriteOpen(Source("door_open.smd"), root, levers, handle);
+        using (var output = Fmt.OpenText(Source("door_locked.smd"))) WriteSkeleton(output, root, levers, handle, levers.Select(lever => Sample(lever, LockedClip)).ToList());
         slab.Files.AddRange(new[] { "door_handle.smd", "door_idle.smd", "door_open.smd", "door_locked.smd" }.Select(Source));
 
         var targets = slab.Report.Get("material_map").Obj();
@@ -255,14 +294,15 @@ public static class DoorPort
         var sounds = Sounds(glbPath);
         var glass = lines.Any(line => line.StartsWith("$mostlyopaque", StringComparison.Ordinal)) ||
             Surfaceprops.GltfSurfaceprops(Path.Combine(Path.GetDirectoryName(glbPath)!, Path.GetFileNameWithoutExtension(glbPath) + "_physics.glb")).Keys.Any(item => item.Contains(GlassSurface, StringComparison.OrdinalIgnoreCase));
+        var surface = lines.FirstOrDefault(line => line.StartsWith("$surfaceprop ", StringComparison.Ordinal))?.Split('"')[1] ?? "";
         var rate = $"fps {Fmt.G(Fps)} fadein 0 fadeout 0";
         lines.AddRange(
         [
             "$bodygroup \"handle01\"", "{", "    blank", "    studio \"door_handle.smd\"", "}",
             "$sequence \"idle\" \"door_idle.smd\" fps 30 activity \"ACT_IDLE\" 1",
             $"$sequence \"locked\" {{ \"door_locked.smd\" {rate} activity \"ACT_DOOR_LOCKED\" 1 }}",
-            $"$sequence \"open\" {{ \"door_open.smd\" {rate} activity \"ACT_DOOR_OPEN\" 1 {{ event {DoorOpenEvent} {swing} \"\" }} }}",
-            .. KeyValueLines(sounds, soundPrefix, slab.Report.Get("skins").Arr().Count, !glass)
+            $"$sequence \"open\" {{ \"door_open.smd\" {rate} activity \"ACT_DOOR_OPEN\" 1 {{ event {DoorOpenEvent} {swing} \"\" }} {{ event {ClientSoundEvent} {latch} \"{soundPrefix}{sounds["latch"]}\" }} }}",
+            .. KeyValueLines(sounds, soundPrefix, slab.Report.Get("skins").Arr().Count, !glass, surface)
         ]);
         PythonText.Write(slab.Qc, string.Join('\n', lines) + "\n");
 
