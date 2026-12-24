@@ -19,6 +19,27 @@ public sealed record WaveAudio(int SampleRate, int Channels, int BitsPerSample, 
         if (BitsPerSample == 8) samples.AsSpan(Math.Min(Samples.Length, samples.Length)).Fill(0x80);
         return this with { Samples = samples };
     }
+
+    /// <summary>Averages every channel into one.</summary>
+    /// <remarks>Source 1 only places a sound in the world when it has a single channel.</remarks>
+    public WaveAudio Mono()
+    {
+        if (Channels < 2 || BitsPerSample is not (8 or 16)) return this;
+        var width = BitsPerSample / 8;
+        var samples = new byte[Frames * width];
+        for (var frame = 0; frame < Frames; frame++)
+        {
+            var sum = 0;
+            for (var channel = 0; channel < Channels; channel++)
+            {
+                var at = (frame * Channels + channel) * width;
+                sum += width == 1 ? Samples[at] : BinaryPrimitives.ReadInt16LittleEndian(Samples.AsSpan(at));
+            }
+            if (width == 1) samples[frame] = (byte)(sum / Channels);
+            else BinaryPrimitives.WriteInt16LittleEndian(samples.AsSpan(frame * width), (short)(sum / Channels));
+        }
+        return this with { Channels = 1, Samples = samples };
+    }
 }
 
 /// <summary>Reads and writes PCM WAV files, with the loop markers Source 1 needs.</summary>

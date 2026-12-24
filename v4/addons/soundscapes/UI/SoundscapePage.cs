@@ -154,6 +154,7 @@ internal sealed class SoundscapeWorkspace : UserControl, IDisposable
     private readonly TextBox gmodBox = InputField();
     private readonly TextBox eventsBox = ExtraEventsBox();
     private readonly CheckBox foldCheck = new() { Content = "Fold surround beds to their front pair" };
+    private readonly CheckBox monoCheck = new() { Content = "Mix the sounds down to mono, for events that entities play" };
     private readonly CheckBox soundsCheck = new() { Content = "Port the sounds" };
     private readonly CheckBox manifestCheck = new() { Content = "Merge into Garry's Mod's soundscape manifest" };
     private readonly TextBlock status = Kit.Text("Paste a source to list its soundscapes.");
@@ -425,6 +426,7 @@ internal sealed class SoundscapeWorkspace : UserControl, IDisposable
         panel.Children.Add(Option("Sound event name prefix", eventPrefixBox, "Optional. Put before every sound event name in the Lua definitions."));
         panel.Children.Add(Option("Extra sound events", eventsBox, "Optional. Sound events to port although no ticked soundscape uses them, one per line. * matches any run of characters."));
         panel.Children.Add(foldCheck);
+        panel.Children.Add(monoCheck);
         panel.Children.Add(soundsCheck);
         panel.Children.Add(manifestCheck);
         panel.Children.Add(Option("Garry's Mod game folder", gmodBox, "The garrysmod folder. Only needed to merge the manifest, for scripts that are not named after a map."));
@@ -473,6 +475,7 @@ internal sealed class SoundscapeWorkspace : UserControl, IDisposable
         eventsBox.Text = Saved("events", "");
         gmodBox.Text = Saved("gmod", "");
         foldCheck.IsChecked = Saved("fold_surround", "True") != "False";
+        monoCheck.IsChecked = Saved("mono", "False") == "True";
         soundsCheck.IsChecked = Saved("port_sounds", "True") != "False";
         manifestCheck.IsChecked = Saved("manifest", "none") == "merge";
         restoring = false;
@@ -496,6 +499,7 @@ internal sealed class SoundscapeWorkspace : UserControl, IDisposable
         ["script_name"] = Typed(scriptNameBox),
         ["lua_name"] = Typed(luaNameBox),
         ["fold_surround"] = IsOn(foldCheck).ToString(),
+        ["mono"] = IsOn(monoCheck).ToString(),
         ["port_sounds"] = IsOn(soundsCheck).ToString(),
         ["manifest"] = IsOn(manifestCheck) ? "merge" : "none",
         ["gmod"] = Typed(gmodBox),

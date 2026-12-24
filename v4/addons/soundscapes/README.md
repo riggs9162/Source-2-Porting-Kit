@@ -37,6 +37,10 @@ Tick the soundscapes to port, choose an output folder and a sound folder such as
 `my_name/hlvr`, and press **Port**. The job appears under **Jobs & outputs**.
 Soundscapes that a ticked one plays through `playsoundscape` are ported with it.
 
+For sound events that entities play, such as doors, name them under **Extra sound
+events** and tick **Mix the sounds down to mono**. Source 1 plays a stereo sound without
+placing it in the world. Leave it off for soundscape beds.
+
 Sounds need ffmpeg, because Half-Life: Alyx stores most of them as MP3. Set its path
 under **Settings**, or put it on PATH.
 
