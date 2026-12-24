@@ -4,16 +4,16 @@ using System.Text.Json;
 namespace PortingKit.Addons.Porting;
 
 /// <summary>Which of a model's separate outputs a stage builds.</summary>
-public enum ModelVariant { Regular, Static, Skybox, Player }
+public enum ModelVariant { Regular, Static, Skybox, Player, Door }
 
 /// <summary>Which outputs one model is built as.</summary>
-public sealed record ModelForms(bool Regular, bool Static, bool Skybox, bool Player)
+public sealed record ModelForms(bool Regular, bool Static, bool Skybox, bool Player, bool Door = false)
 {
     /// <summary>The forms a run's settings ask for. Models forced to be props never become playermodels.</summary>
     public static ModelForms From(WorkflowOptions options) =>
-        new(options.RegularVariant, options.StaticVariant, options.SkyboxVariant, options.CreatePlayermodels && options.ModelType != "prop");
+        new(options.RegularVariant, options.StaticVariant, options.SkyboxVariant, options.CreatePlayermodels && options.ModelType != "prop", options.DoorVariant);
 
-    public bool Any => Regular || Static || Skybox || Player;
+    public bool Any => Regular || Static || Skybox || Player || Door;
 }
 
 /// <summary>The settings recorded with a resumable project.</summary>
@@ -58,6 +58,13 @@ public sealed record WorkflowOptions
 
     /// <summary>The 3D skybox scale the skybox model is shrunk by, as set on the map's <c>sky_camera</c>.</summary>
     public int SkyboxScale { get; init; } = 16;
+
+    /// <summary>Adds a separate <c>_door</c> model that <c>prop_door_rotating</c> can operate, for door slabs with a handle position.</summary>
+    /// <remarks>Like <see cref="RegularVariant"/>, the run's input identity leaves this out.</remarks>
+    public bool DoorVariant { get; init; }
+
+    /// <summary>Put before the name of every sound event a door plays, to match the prefix its events were ported with.</summary>
+    public string DoorSoundPrefix { get; init; } = "";
 
     /// <summary>Adds a separate <c>_pm</c> playermodel for humanoid characters.</summary>
     public bool CreatePlayermodels { get; init; }

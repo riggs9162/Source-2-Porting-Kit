@@ -78,7 +78,7 @@ public static class AddonPackager
     /// <remarks>Only models whose conversion, materials and compile all succeeded go in, and a static form goes in
     /// only when its own materials and compile succeeded, so a failed static build never costs the regular model. A
     /// skybox form follows the same rule. A model whose regular form was not asked for ships whichever of its other
-    /// forms succeeded, and a playermodel then brings the regular materials it draws with.
+    /// forms succeeded, and a door or playermodel then brings the regular materials it draws with.
     /// Every file is checked against the hash its stage recorded, so a payload edited after validation cannot ship.</remarks>
     public static IReadOnlyList<string> Package(WorkflowOptions options, IReadOnlyList<PortAsset> assets, WorkflowState state, PortContext context)
     {
@@ -91,11 +91,12 @@ public static class AddonPackager
         bool Static(PortAsset asset) => Done("static_materials", asset) && Done("static_compile", asset);
         bool Skybox(PortAsset asset) => Done("skybox_materials", asset) && Done("skybox_compile", asset);
         bool Player(PortAsset asset) => Done("materials", asset) && Done("compile_pm", asset);
-        bool Ready(PortAsset asset) => state.FormsOf(asset).Regular ? Regular(asset) || StaticOnly(asset) : Static(asset) || Skybox(asset) || Player(asset);
+        bool Door(PortAsset asset) => Done("materials", asset) && Done("door_materials", asset) && Done("door_compile", asset);
+        bool Ready(PortAsset asset) => state.FormsOf(asset).Regular ? Regular(asset) || StaticOnly(asset) : Static(asset) || Skybox(asset) || Door(asset) || Player(asset);
         bool Unsuited(PortAsset asset) => Done("native", asset) && !state.FormsOf(asset).Regular && !Ready(asset) &&
             state.Tasks.Where(pair => pair.Key.EndsWith(":" + asset.Key, StringComparison.Ordinal) && pair.Value.Kind is not ("extract" or "native" or "materials")).All(pair => pair.Value.Status == "skipped");
         foreach (var asset in assets.Where(Unsuited))
-            context.Warn($"{asset.Relative} built nothing. Static and skybox props need a model with no physics or one rigid body, and playermodels need a humanoid character. Turn on the regular model to port it.");
+            context.Warn($"{asset.Relative} built nothing. Static and skybox props need a model with no physics or one rigid body, doors need a two-sided slab with a handle attachment, and playermodels need a humanoid character. Turn on the regular model to port it.");
         var successful = assets.Where(asset => Done("native", asset) && Ready(asset)).ToList();
         if (successful.Count == 0 && assets.All(Unsuited)) throw new InvalidDataException("None of these models can be built as the chosen forms. Turn on the regular model to port them.");
         if (successful.Count == 0) throw new InvalidDataException("No validated model with complete materials is available to package.");
@@ -114,6 +115,11 @@ public static class AddonPackager
                 var stages = Regular(asset) ? new List<string> { "materials", "compile" } : [];
                 if (Static(asset)) stages.AddRange(["static_materials", "static_compile"]);
                 if (Skybox(asset)) stages.AddRange(["skybox_materials", "skybox_compile"]);
+                if (Door(asset))
+                {
+                    if (!Regular(asset)) stages.Add("materials");
+                    stages.AddRange(["door_materials", "door_compile"]);
+                }
                 var player = Player(asset);
                 if (player)
                 {

@@ -3,9 +3,9 @@ using System.Text.Json.Nodes;
 namespace PortingKit.Addons.Porting;
 
 /// <summary>Runs the real porting stages for a workflow.</summary>
-/// <remarks>A regular model and its optional static, skybox and player forms are separate outputs: their sources and compiled
-/// files never share a path, so a stage failing on one cannot touch or block another. The player form reuses the
-/// regular model's materials, because it draws the same surfaces.</remarks>
+/// <remarks>A regular model and its optional static, skybox, door and player forms are separate outputs: their sources and compiled
+/// files never share a path, so a stage failing on one cannot touch or block another. The player and door
+/// forms reuse the regular model's materials, because they draw the same surfaces; a door adds its handle's.</remarks>
 public sealed class NativeStages(ISettings settings) : IWorkflowStages
 {
     private const string MaterialsImplementation = "workflow-materials-1";
@@ -18,6 +18,7 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
             ModelVariant.Static => Path.Combine(sources, "static"),
             ModelVariant.Skybox => Path.Combine(sources, "skybox"),
             ModelVariant.Player => Path.Combine(sources, "playermodel"),
+            ModelVariant.Door => Path.Combine(sources, "door"),
             _ => sources
         };
     }
@@ -34,6 +35,7 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
         ModelVariant.Static => $"{WorkflowPaths.Model(options, asset)}_static.mdl",
         ModelVariant.Skybox => $"{WorkflowPaths.Model(options, asset)}_skybox.mdl",
         ModelVariant.Player => $"{WorkflowPaths.Model(options, asset)}_pm.mdl",
+        ModelVariant.Door => $"{WorkflowPaths.Model(options, asset)}_door.mdl",
         _ => $"{WorkflowPaths.Model(options, asset)}.mdl"
     };
 
@@ -151,6 +153,34 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
     {
         if (Descriptor(WorkflowPaths.Sources(options, asset)).Get("kind").Str() != "ragdoll") return false;
         return GltfSkin.Parse(GltfDocument.Read(RenderSource(options, asset))) is { } skin && PlayermodelPort.IsHumanoidSkin(skin);
+    }
+
+    /// <summary>Whether this asset may produce a working door: a slab from a game pack, which also holds the handle models.</summary>
+    public bool DoorEligible(WorkflowOptions options, PortAsset asset)
+    {
+        if (!Path.GetExtension(asset.Source).Equals(".vpk", StringComparison.OrdinalIgnoreCase) || !StaticEligible(options, asset)) return false;
+        var source = RenderSource(options, asset);
+        return DoorPort.Eligible(source, Path.Combine(WorkflowPaths.Sources(options, asset), Path.GetFileNameWithoutExtension(source) + ".smd"));
+    }
+
+    /// <summary>The handle models a door takes from the pack its slab came from.</summary>
+    private static List<PortAsset> DoorHandles(PortAsset asset) =>
+        DoorPort.HandleResources.Select(resource => PortAsset.Create(asset.Source, resource, resource)).ToList();
+
+    /// <summary>Exports the door handles from the slab's pack. Every door shares one export of each.</summary>
+    private async Task<List<string>> ExtractHandlesAsync(WorkflowOptions options, PortAsset asset, PortContext context)
+    {
+        var sources = new List<string>();
+        foreach (var handle in DoorHandles(asset))
+        {
+            await PackReads.ExclusiveAsync("door-handle-" + handle.Key, async () =>
+            {
+                if (options.SharedCache.Length > 0 || !Directory.Exists(Extraction(options, handle))) await ExtractAsync(options, handle, context);
+                return true;
+            }, context.Token);
+            sources.Add(RenderSource(options, handle));
+        }
+        return sources;
     }
 
     public async Task<IReadOnlyList<string>> CalibrateAsync(WorkflowOptions options, PortContext context)
@@ -286,13 +316,19 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
     }
 
     /// <summary>Writes prop or ragdoll sources and keeps their complete conversion audit.</summary>
-    public Task<IReadOnlyList<string>> ConvertAsync(WorkflowOptions options, PortAsset asset, ModelVariant variant, PortContext context) => Task.Run<IReadOnlyList<string>>(() =>
+    public async Task<IReadOnlyList<string>> ConvertAsync(WorkflowOptions options, PortAsset asset, ModelVariant variant, PortContext context)
+    {
+        var handles = variant == ModelVariant.Door ? await ExtractHandlesAsync(options, asset, context) : [];
+        return await Task.Run(() => Convert(options, asset, variant, handles, context), context.Token);
+    }
+
+    private IReadOnlyList<string> Convert(WorkflowOptions options, PortAsset asset, ModelVariant variant, IReadOnlyList<string> handles, PortContext context)
     {
         var source = RenderSource(options, asset);
         var destination = SourcesFor(options, asset, variant);
         var modelname = Modelname(options, asset, variant);
         var cdmaterials = MaterialRoot(options, variant) + "/";
-        var kind = variant switch { ModelVariant.Static or ModelVariant.Skybox => "prop", ModelVariant.Player => "ragdoll", _ => ModelKind(options, asset) };
+        var kind = variant switch { ModelVariant.Static or ModelVariant.Skybox or ModelVariant.Door => "prop", ModelVariant.Player => "ragdoll", _ => ModelKind(options, asset) };
         var calibration = Path.Combine(WorkflowPaths.Project(options), "calibration", "compiler_calibration.json");
         var friction = File.Exists(calibration) ? Json.Load(calibration).Get("friction_compile_scale").Dbl(1.0) : 1.0;
         var overrides = ModelOverrides.For(options, asset);
@@ -310,15 +346,16 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
         else (qc, files, report, warnings) = RagdollPort.Port(source, destination, modelname, cdmaterials, options.IncludeSourceAnimations, friction, context, overrides);
         if (variant != ModelVariant.Player && asset.CompiledInput && options.MaterialSource.Length == 0)
             warnings.AddRange(QcWriter.AddRenderFlags(qc, VmatParser.ParseAll(VmatParser.FindVmats(MaterialSources(options, asset)))));
+        if (variant == ModelVariant.Door) DoorPort.Build(new(qc, files, report, warnings), source, handles, options.DoorSoundPrefix, cdmaterials, context);
         var descriptor = Path.Combine(destination, "build.json");
         Json.Save(descriptor, new JsonObject
         {
             ["modelname"] = modelname, ["qcs"] = new JsonArray((animationQc is null ? [qc] : new[] { animationQc, qc }).Select(path => (JsonNode?)path).ToArray()),
-            ["source"] = source, ["kind"] = kind, ["static_variant"] = variant == ModelVariant.Static, ["skybox_variant"] = variant == ModelVariant.Skybox, ["playermodel"] = variant == ModelVariant.Player,
+            ["source"] = source, ["kind"] = kind, ["static_variant"] = variant == ModelVariant.Static, ["skybox_variant"] = variant == ModelVariant.Skybox, ["door_variant"] = variant == ModelVariant.Door, ["playermodel"] = variant == ModelVariant.Player,
             ["report"] = report.DeepClone(), ["warnings"] = new JsonArray(warnings.Select(warning => (JsonNode?)warning).ToArray())
         });
         return [.. files, descriptor];
-    }, context.Token);
+    }
 
     private string MaterialSources(WorkflowOptions options, PortAsset asset)
     {
@@ -347,6 +384,9 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
         return selected.Count > 0 ? selected : throw new InvalidDataException($"No referenced VMAT materials were found under {root}");
     }
 
+    private static List<(string Relative, string Path, string Root)> Rooted(string root, JsonObject required) =>
+        SelectMaterials(root, required).ConvertAll(item => (item.Relative, item.Path, root));
+
     /// <summary>Converts full resource-relative material paths into an isolated addon payload.</summary>
     /// <remarks>The static form obeys Source 1's static-prop lighting rules: normal detail is baked into the base
     /// texture and no $bumpmap, $normalmap or $phong reaches any skin, because any one of them discards the
@@ -358,18 +398,22 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
     {
         var skyboxVariant = variant == ModelVariant.Skybox;
         var staticVariant = variant == ModelVariant.Static || skyboxVariant;
-        var root = MaterialSources(options, asset);
+        var door = variant == ModelVariant.Door;
         var destination = SourcesFor(options, asset, variant);
         var payload = WorkflowPaths.Payload(options, asset);
         var report = Descriptor(destination).Get("report");
+        var handles = report.Get("door").Get("handle_materials").Obj();
         var required = report.Get("material_map").Obj();
-        var aliases = report.Get("material_aliases").Obj();
+        if (door) required = new(required.Where(pair => handles.ContainsKey(pair.Key)).Select(pair => KeyValuePair.Create(pair.Key, pair.Value?.DeepClone())));
+        var aliases = door ? [] : report.Get("material_aliases").Obj();
         foreach (var (alias, source) in aliases)
         {
             Resources.Relative(alias);
             if (!required.ContainsKey(Resources.Token(source.Str()))) throw new InvalidDataException($"Unmapped material source for compiler alias {alias}: {source.Str()}");
         }
-        var selected = SelectMaterials(root, required);
+        var selected = door
+            ? handles.GroupBy(pair => pair.Value.Int()).SelectMany(group => Rooted(MaterialSources(options, DoorHandles(asset)[group.Key]), new(group.Select(pair => KeyValuePair.Create(pair.Key, pair.Value?.DeepClone()))))).ToList()
+            : Rooted(MaterialSources(options, asset), required);
         var folder = MaterialRoot(options, variant);
         if (required.Select(pair => Resources.UnderRoot(folder, pair.Value.Str())).Distinct(StringComparer.Ordinal).Count() != required.Count)
             throw new InvalidDataException("Material resources collide under the output namespace");
@@ -405,7 +449,7 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
             written.AddRange(result.Written);
             return (result, material);
         }
-        foreach (var (relative, path) in selected)
+        foreach (var (relative, path, root) in selected)
         {
             context.Check();
             VmatEntry entry;
@@ -438,11 +482,12 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
                 ["shader"] = entry.Shader, ["target_shader"] = material.Shader, ["coverage"] = VmatCoverage.Report(entry), ["source_provenance"] = provenance
             });
         }
-        foreach (var (layer, item) in report.Get("material_layers").Obj().OrderBy(pair => pair.Key, StringComparer.Ordinal))
+        foreach (var (layer, item) in (door ? [] : report.Get("material_layers").Obj()).OrderBy(pair => pair.Key, StringComparer.Ordinal))
         {
             context.Check();
             var source = Resources.Token(item.Get("source").Str());
-            var path = selected.FirstOrDefault(pair => pair.Relative == source).Path ?? throw new InvalidDataException($"Painted layer {layer} has no exported VMAT {source}");
+            var (_, path, root) = selected.FirstOrDefault(item => item.Relative == source);
+            if (path is null) throw new InvalidDataException($"Painted layer {layer} has no exported VMAT {source}");
             var layers = VmatParser.ParseLayers(path, root, root);
             if (layers.Count != 2 || !layers[1].Buildable) throw new InvalidDataException($"Painted layer {layer} needs a second layer in {source}");
             var entry = layers[1];

@@ -8,6 +8,9 @@ public interface IWorkflowStages
     IReadOnlyList<PortAsset> Discover(WorkflowOptions options);
     bool StaticEligible(WorkflowOptions options, PortAsset asset);
     bool PlayerEligible(WorkflowOptions options, PortAsset asset);
+
+    /// <summary>Whether this asset may produce a working door.</summary>
+    bool DoorEligible(WorkflowOptions options, PortAsset asset) => false;
     Task<IReadOnlyList<string>> CalibrateAsync(WorkflowOptions options, PortContext context);
     Task<IReadOnlyList<string>> ExtractAsync(WorkflowOptions options, PortAsset asset, PortContext context);
 
@@ -53,7 +56,7 @@ public static class PortWorkflow
         if (problem.Length > 0) throw new InvalidDataException($"Output namespace: {problem}");
         if (string.IsNullOrWhiteSpace(options.Project)) throw new InvalidDataException("Choose a workflow project folder.");
         if (options.ModelType is not ("auto" or "ragdoll" or "prop")) throw new InvalidDataException("Model type must be automatic, ragdoll or prop.");
-        if (!ModelForms.From(options).Any) throw new InvalidDataException("Choose at least one thing to build: the regular model, a static prop, a skybox prop or a playermodel.");
+        if (!ModelForms.From(options).Any) throw new InvalidDataException("Choose at least one thing to build: the regular model, a static prop, a skybox prop, a door or a playermodel.");
         ModelOverrides.Validate(options, assets);
         var project = WorkflowPaths.Project(options);
         foreach (var root in assets.Select(asset => Path.GetDirectoryName(asset.Source) ?? asset.Source).Distinct(StringComparer.OrdinalIgnoreCase))
@@ -175,7 +178,7 @@ public static class PortWorkflow
     }
 
     /// <summary>Lists every stage of a run. Each model is always converted, because its other forms are made from that
-    /// conversion, and its regular materials are also built for a playermodel, which draws with them.</summary>
+    /// conversion, and its regular materials are also built for a playermodel or a door, which draw with them.</summary>
     private static List<(string Key, string Kind, PortAsset? Asset, string[] Dependencies)> Queue(WorkflowOptions options, WorkflowState state, IReadOnlyList<PortAsset> assets)
     {
         var queue = new List<(string, string, PortAsset?, string[])> { ("calibrate", "calibrate", null, []) };
@@ -189,7 +192,7 @@ public static class PortWorkflow
                 prerequisite = [$"extract:{asset.Key}"];
             }
             queue.Add(($"native:{asset.Key}", "native", asset, [.. prerequisite, "calibrate"]));
-            if (forms.Regular || forms.Player) queue.Add(($"materials:{asset.Key}", "materials", asset, [$"native:{asset.Key}"]));
+            if (forms.Regular || forms.Player || forms.Door) queue.Add(($"materials:{asset.Key}", "materials", asset, [$"native:{asset.Key}"]));
             if (forms.Regular) queue.Add(($"compile:{asset.Key}", "compile", asset, [$"native:{asset.Key}", $"materials:{asset.Key}"]));
             if (forms.Static)
             {
@@ -202,6 +205,12 @@ public static class PortWorkflow
                 queue.Add(($"skybox:{asset.Key}", "skybox", asset, [$"native:{asset.Key}"]));
                 queue.Add(($"skybox_materials:{asset.Key}", "skybox_materials", asset, [$"skybox:{asset.Key}"]));
                 queue.Add(($"skybox_compile:{asset.Key}", "skybox_compile", asset, [$"skybox:{asset.Key}", $"skybox_materials:{asset.Key}"]));
+            }
+            if (forms.Door)
+            {
+                queue.Add(($"door:{asset.Key}", "door", asset, [$"native:{asset.Key}"]));
+                queue.Add(($"door_materials:{asset.Key}", "door_materials", asset, [$"door:{asset.Key}"]));
+                queue.Add(($"door_compile:{asset.Key}", "door_compile", asset, [$"door:{asset.Key}", $"door_materials:{asset.Key}", $"materials:{asset.Key}"]));
             }
             if (!forms.Player) continue;
             queue.Add(($"player:{asset.Key}", "player", asset, [$"native:{asset.Key}"]));
@@ -267,18 +276,19 @@ public static class PortWorkflow
         Drop("source script", item => item.SourceScript, kind => kind == "compile");
         Drop("studiomdl", item => Location(item.Compiler), Built);
         Drop("compiler game folder", item => Location(item.Game), Built);
-        Drop("texture size", item => item.Resolution, kind => kind == "materials");
-        Drop("normal map", item => item.EmitNormal, kind => kind == "materials");
-        Drop("model normal map", item => item.ModelNormals, kind => kind is "materials" or "skybox_materials");
+        Drop("texture size", item => item.Resolution, kind => kind is "materials" or "door_materials");
+        Drop("normal map", item => item.EmitNormal, kind => kind is "materials" or "door_materials");
+        Drop("model normal map", item => item.ModelNormals, kind => kind is "materials" or "skybox_materials" or "door_materials");
         Drop("foliage sway", item => item.FoliageSway, kind => kind is "materials" or "static_materials");
         Drop("static texture size", item => item.StaticResolution, kind => kind == "static_materials");
         Drop("skybox texture size", item => item.SkyboxResolution, kind => kind == "skybox_materials");
         Drop("skybox scale", item => item.SkyboxScale, kind => kind == "skybox");
+        Drop("door sound prefix", item => item.DoorSoundPrefix, kind => kind == "door");
         Drop("loop animations", item => item.LoopAnimations, kind => kind == "native");
-        Drop("extra skins", item => item.ExtraSkins, kind => kind is "native" or "static" or "skybox");
+        Drop("extra skins", item => item.ExtraSkins, kind => kind is "native" or "static" or "skybox" or "door");
         Drop("model names", item => item.ModelNames, Built);
-        Drop("collision size limit", item => item.CollisionSizeLimit, kind => kind is "native" or "static");
-        Drop("texture sizes", item => item.TextureSizes, kind => kind is "materials" or "static_materials" or "skybox_materials");
+        Drop("collision size limit", item => item.CollisionSizeLimit, kind => kind is "native" or "static" or "door");
+        Drop("texture sizes", item => item.TextureSizes, kind => kind is "materials" or "static_materials" or "skybox_materials" or "door_materials");
         Drop("hard edges", item => item.HardEdges, kind => kind == "native");
         Drop("addons folder", item => Location(item.GmodAddons), kind => kind == "install");
         Drop("addon folder", item => Location(item.AddonFolder), kind => kind == "install");
@@ -510,6 +520,15 @@ public static class PortWorkflow
             record.Messages = [["Info", $"{(skybox ? "Skybox" : "Static")} props are built only from models with no physics or one rigid body"]];
             return;
         }
+        if (kind.StartsWith("door", StringComparison.Ordinal) && state.Tasks[$"native:{asset!.Key}"].Status == "success" && !stages.DoorEligible(options, asset))
+        {
+            record.Status = "skipped";
+            record.Error = "";
+            record.Rerun = false;
+            record.Outputs = [];
+            record.Messages = [["Info", "Doors are built only from two-sided slabs in a game pack that have a handle attachment"]];
+            return;
+        }
         if (kind is "materials" or "compile" && StaticOnly(options, asset!) && state.Tasks[$"native:{asset!.Key}"].Status == "success" && stages.StaticEligible(options, asset))
         {
             record.Status = "skipped";
@@ -519,7 +538,8 @@ public static class PortWorkflow
             record.Messages = [["Info", "Only the static prop is used, so the regular model is not built"]];
             return;
         }
-        if ((kind is "player" or "compile_pm" || kind == "materials" && !state.FormsOf(asset!).Regular) && state.Tasks[$"native:{asset!.Key}"].Status == "success" && !stages.PlayerEligible(options, asset))
+        if ((kind is "player" or "compile_pm" || kind == "materials" && !state.FormsOf(asset!).Regular) && state.Tasks[$"native:{asset!.Key}"].Status == "success" && !stages.PlayerEligible(options, asset) &&
+            !(kind == "materials" && state.FormsOf(asset).Door && stages.DoorEligible(options, asset)))
         {
             record.Status = "skipped";
             record.Error = "";
@@ -563,6 +583,9 @@ public static class PortWorkflow
                 "skybox" => await stages.ConvertAsync(options, asset!, ModelVariant.Skybox, scoped),
                 "skybox_materials" => await stages.MaterialsAsync(options, asset!, ModelVariant.Skybox, scoped),
                 "skybox_compile" => await stages.CompileAsync(options, asset!, ModelVariant.Skybox, scoped),
+                "door" => await stages.ConvertAsync(options, asset!, ModelVariant.Door, scoped),
+                "door_materials" => await stages.MaterialsAsync(options, asset!, ModelVariant.Door, scoped),
+                "door_compile" => await stages.CompileAsync(options, asset!, ModelVariant.Door, scoped),
                 "player" => await stages.ConvertAsync(options, asset!, ModelVariant.Player, scoped),
                 "compile_pm" => await stages.CompileAsync(options, asset!, ModelVariant.Player, scoped),
                 "package" => AddonPackager.Package(options, assets, state, scoped),
