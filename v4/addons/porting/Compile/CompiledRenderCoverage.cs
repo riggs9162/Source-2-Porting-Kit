@@ -52,6 +52,17 @@ public static class CompiledRenderCoverage
 
     private static string ModelKey(string name) => CompiledText.Casefold(name.Replace('\\', '/'));
 
+    /// <summary>The mesh file one bodypart choice compiles from at one LOD, or null when the choice is blank or removed there.</summary>
+    /// <param name="directory">The QC's folder.</param>
+    internal static string? SourceOf(RenderLayout layout, int part, int choice, int lod, string directory)
+    {
+        var baseName = layout.Groups[part].Choices[choice];
+        var filename = string.IsNullOrEmpty(baseName) ? null : layout.Levels[lod].Models.GetValueOrDefault(ModelKey(baseName), baseName);
+        if (string.IsNullOrEmpty(filename)) return null;
+        var source = CompiledText.Join(directory, filename);
+        return PathText.Suffix(source).Length == 0 ? source + ".smd" : source;
+    }
+
     /// <summary>Reads numbered source choices and explicit per-LOD model and material replacements.</summary>
     public static RenderLayout ReadRenderLayout(string qc)
     {
@@ -377,14 +388,11 @@ public static class CompiledRenderCoverage
             if (group.Choices.Count != metadata.Bodygroups[part].Choices.Count) throw new RenderCoverageError($"Compiled bodygroup {part} has a different choice count");
             for (var choice = 0; choice < group.Choices.Count; choice++)
             {
-                var baseName = group.Choices[choice];
                 var meshes = compiled.Meshes.Where(mesh => mesh.Part == part && mesh.Choice == choice).ToList();
                 for (var lod = 0; lod < layout.Levels.Count; lod++)
                 {
                     var level = layout.Levels[lod];
-                    var filename = string.IsNullOrEmpty(baseName) ? null : level.Models.GetValueOrDefault(ModelKey(baseName), baseName);
-                    var source = string.IsNullOrEmpty(filename) ? null : CompiledText.Join(directory, filename);
-                    if (source is not null && PathText.Suffix(source).Length == 0) source += ".smd";
+                    var source = SourceOf(layout, part, choice, lod, directory);
                     if (source is not null && !cache.ContainsKey(source))
                     {
                         cache[source] = ReadSourceMaterialStreams(source);

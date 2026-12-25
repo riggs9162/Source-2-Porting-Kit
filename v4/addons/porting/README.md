@@ -47,6 +47,10 @@ A model ships only when its compile, repairs and audits all pass. Studiomdl drop
 morphs and LOD material replacements and rebuilds collision hulls, so `Compile/`
 restores them in the compiled files and then proves the result against the source.
 
+StudioMDL CE also loses bone weights: a tab before a vertex's bone links leaves the vertex on
+one bone, with no warning. Every SMD here is therefore separated by spaces only, and the audit
+fails any mesh that blends bones in its source and nowhere in the compiled model.
+
 Number formats, single-precision steps and rounding here are deliberate: they match
 what the Source tools read and what V3 produced. Change them only against a real
 compiled comparison.

@@ -62,7 +62,8 @@ public static class SmdSkeleton
 {
     /// <summary>One vertex line with every value separated by a single space.</summary>
     /// <remarks>StudioMDL CE does not read bone links past a tab. With a tab before the link count it hangs the vertex on one
-    /// bone without a word, and with tabs only between the other columns it aborts with "Bone weight 0 not found".</remarks>
+    /// bone without a word, and with tabs only between the other columns it aborts with "Bone weight 0 not found".
+    /// <see cref="CompiledWeights"/> catches the silent case after a compile.</remarks>
     public static string VertexLine(V3 position, V3 normal, V2 texcoord, IReadOnlyList<(int Joint, double Weight)> links)
     {
         var line = new StringBuilder();

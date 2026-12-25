@@ -682,6 +682,9 @@ public static partial class CompiledModelAudit
             var coverage = CompiledRenderCoverage.AuditRenderCoverage(mdl, qc, appearance, compiled);
             result["render_coverage"] = coverage;
             foreach (var error in coverage.Get("errors").Arr()) errors.Add(error?.DeepClone());
+            var weights = CompiledWeights.AuditWeights(mdl, qc);
+            result["bone_weights"] = weights;
+            foreach (var error in weights.Get("errors").Arr()) errors.Add(error?.DeepClone());
         }
         catch (Exception exception) when (CompiledText.IsAuditFault(exception))
         {
