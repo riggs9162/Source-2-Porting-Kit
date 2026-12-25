@@ -60,20 +60,20 @@ public sealed record CoordinateMode(double Scale = 1.0, bool SwapAxes = false, Q
 /// <summary>Writes SMD skeleton data and the QC bone definitions that must agree with it.</summary>
 public static class SmdSkeleton
 {
-    /// <summary>One vertex line with every field tab-separated for StudioMDL CE's parser.</summary>
-    /// <remarks>CE reads the weight block as its own tab-delimited field. Joining it to the UV with a space
-    /// leaves that field empty and aborts the compile with "Bone weight 0 not found".</remarks>
+    /// <summary>One vertex line with every value separated by a single space.</summary>
+    /// <remarks>StudioMDL CE does not read bone links past a tab. With a tab before the link count it hangs the vertex on one
+    /// bone without a word, and with tabs only between the other columns it aborts with "Bone weight 0 not found".</remarks>
     public static string VertexLine(V3 position, V3 normal, V2 texcoord, IReadOnlyList<(int Joint, double Weight)> links)
     {
         var line = new StringBuilder();
-        line.Append(Fmt.Int(links[0].Joint)).Append('\t')
-            .Append(Fmt.F9(position.X)).Append(' ').Append(Fmt.F9(position.Y)).Append(' ').Append(Fmt.F9(position.Z)).Append('\t')
-            .Append(Fmt.F9(normal.X)).Append(' ').Append(Fmt.F9(normal.Y)).Append(' ').Append(Fmt.F9(normal.Z)).Append('\t')
+        line.Append(Fmt.Int(links[0].Joint)).Append(' ')
+            .Append(Fmt.F9(position.X)).Append(' ').Append(Fmt.F9(position.Y)).Append(' ').Append(Fmt.F9(position.Z)).Append(' ')
+            .Append(Fmt.F9(normal.X)).Append(' ').Append(Fmt.F9(normal.Y)).Append(' ').Append(Fmt.F9(normal.Z)).Append(' ')
             .Append(Fmt.F9(texcoord.X)).Append(' ').Append(Fmt.F9(texcoord.Y));
         if (links.Count > 1)
         {
             var total = Fmt.Sum(links.Select(link => link.Weight));
-            line.Append('\t').Append(Fmt.Int(links.Count));
+            line.Append(' ').Append(Fmt.Int(links.Count));
             foreach (var (joint, weight) in links) line.Append(' ').Append(Fmt.Int(joint)).Append(' ').Append(Fmt.F9(weight / total));
         }
         return line.Append('\n').ToString();

@@ -4,8 +4,8 @@ namespace PortingKit.Addons.Porting;
 
 /// <summary>Writes static and skinned reference SMDs from a processed mesh.</summary>
 /// <remarks>Input is already scaled, axis-converted and sanitized; nothing here converts coordinates. The two
-/// writers differ on purpose. A static SMD has one bone, so no weight block; a skinned one separates its weight
-/// block with a tab, because StudioMDL CE reads it as its own tab-delimited field.</remarks>
+/// writers differ on purpose. A static SMD has one bone, so no weight block; a skinned one adds its weight block after
+/// the UV. Values are separated by spaces only, because StudioMDL CE loses the weights behind a tab.</remarks>
 public static class SmdExporter
 {
     private static readonly V3 DefaultNormal = new(0.0, 0.0, 1.0);
@@ -78,12 +78,12 @@ public static class SmdExporter
         }
     }
 
-    /// <summary>Writes one vertex's position, normal and UV, tab-separated with six decimals.</summary>
+    /// <summary>Writes one vertex's position, normal and UV, space-separated with six decimals.</summary>
     private static void Corner(StringBuilder line, int bone, V3 position, V3 normal, double u, double v)
     {
-        line.Append(Fmt.Int(bone)).Append('\t')
-            .Append(Fmt.F6(position.X)).Append(' ').Append(Fmt.F6(position.Y)).Append(' ').Append(Fmt.F6(position.Z)).Append('\t')
-            .Append(Fmt.F6(normal.X)).Append(' ').Append(Fmt.F6(normal.Y)).Append(' ').Append(Fmt.F6(normal.Z)).Append('\t')
+        line.Append(Fmt.Int(bone)).Append(' ')
+            .Append(Fmt.F6(position.X)).Append(' ').Append(Fmt.F6(position.Y)).Append(' ').Append(Fmt.F6(position.Z)).Append(' ')
+            .Append(Fmt.F6(normal.X)).Append(' ').Append(Fmt.F6(normal.Y)).Append(' ').Append(Fmt.F6(normal.Z)).Append(' ')
             .Append(Fmt.F6(u)).Append(' ').Append(Fmt.F6(v));
     }
 
@@ -174,7 +174,7 @@ public static class SmdExporter
                     Corner(line, order[vertexLinks[0].Joint], mesh.Vertices[index], normals is null ? DefaultNormal : normals[index], uv.X, flipV ? 1.0 - uv.Y : uv.Y);
                     if (vertexLinks.Count > 1)
                     {
-                        line.Append('\t').Append(Fmt.Int(vertexLinks.Count));
+                        line.Append(' ').Append(Fmt.Int(vertexLinks.Count));
                         foreach (var (joint, weight) in vertexLinks) line.Append(' ').Append(Fmt.Int(order[joint])).Append(' ').Append(Fmt.F6(weight));
                     }
                     line.Append('\n');
