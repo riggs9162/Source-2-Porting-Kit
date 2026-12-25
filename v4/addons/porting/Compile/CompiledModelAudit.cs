@@ -685,6 +685,9 @@ public static partial class CompiledModelAudit
             var weights = CompiledWeights.AuditWeights(mdl, qc);
             result["bone_weights"] = weights;
             foreach (var error in weights.Get("errors").Arr()) errors.Add(error?.DeepClone());
+            var stripGroups = CompiledStripGroups.AuditStripGroups(mdl);
+            result["strip_groups"] = stripGroups;
+            foreach (var error in stripGroups.Get("errors").Arr()) errors.Add(error?.DeepClone());
         }
         catch (Exception exception) when (CompiledText.IsAuditFault(exception))
         {

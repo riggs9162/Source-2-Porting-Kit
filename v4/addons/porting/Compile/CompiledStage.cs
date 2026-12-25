@@ -13,8 +13,8 @@ public static class CompiledStage
 
     /// <summary>Repairs what studiomdl loses, then audits the result against its sources.</summary>
     /// <remarks>The order matters. The flex rig goes in first, because the morph repair works on the patched model.
-    /// Morphs and LOD material replacements are restored next, and both change the checksummed files, so
-    /// those are verified again. Physics is then rebuilt to the authored convex hulls before the audits run, so
+    /// Morphs and LOD material replacements are restored next, then strip groups the game would drop are cut into
+    /// shorter ones. All of these change the checksummed files, so those are verified again. Physics is then rebuilt to the authored convex hulls before the audits run, so
     /// what they measure is what ships. Any failing audit stops the model; a passing compile alone proves nothing.</remarks>
     public static async Task FinalizeAsync(WorkflowOptions options, JsonObject descriptor, string destination, string qc, string mdl, string payload,
         JsonArray physicsAudits, JsonArray modelAudits, PortContext context)
@@ -31,6 +31,8 @@ public static class CompiledStage
             context.Check();
             var materials = Audited(CompiledMaterials.FinalizeLodMaterialReplacements(mdl, qc, Path.Combine(backups, "materials"), context), "Compiled LOD material restoration failed");
             context.Check();
+            var stripGroups = CompiledStripGroups.SplitLongGroups(mdl, Path.Combine(backups, "strips"), context);
+            context.Check();
             var check = Studiomdl.CheckCompiledModel(mdl);
             if (!check.Ok) throw new InvalidDataException(string.Join("; ", check.Problems()));
             if (report.Get("physics_audit_manifest").Str().Length > 0) physicsAudits.Add(FinalizePhysics(options, report, mdl, context));
@@ -44,6 +46,7 @@ public static class CompiledStage
             };
             audit["morph_geometry_finalization"] = morphs;
             audit["lod_material_finalization"] = materials;
+            audit["strip_group_finalization"] = stripGroups;
             var errors = audit.Get("errors").Arr();
             foreach (var (key, value) in details)
             {

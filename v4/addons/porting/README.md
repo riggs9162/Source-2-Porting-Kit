@@ -51,6 +51,10 @@ StudioMDL CE also loses bone weights: a tab before a vertex's bone links leaves 
 one bone, with no warning. Every SMD here is therefore separated by spaces only, and the audit
 fails any mesh that blends bones in its source and nowhere in the compiled model.
 
+Garry's Mod misreads the strip flags of v49 models and silently drops any strip group with six or
+more strips, which a blended mesh on a large skeleton easily needs. `CompiledStripGroups` cuts such
+a group into shorter ones inside the `.vtx`, and the audit repeats the game's own check on every group.
+
 Number formats, single-precision steps and rounding here are deliberate: they match
 what the Source tools read and what V3 produced. Change them only against a real
 compiled comparison.
