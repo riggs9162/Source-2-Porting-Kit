@@ -59,6 +59,9 @@ public sealed record WorkflowOptions
     /// <summary>The 3D skybox scale the skybox model is shrunk by, as set on the map's <c>sky_camera</c>.</summary>
     public int SkyboxScale { get; init; } = 16;
 
+    /// <summary>Makes static and skybox props face as their source does, instead of a quarter turn from it.</summary>
+    public bool SourceFacing { get; init; }
+
     /// <summary>Adds a separate <c>_door</c> model that <c>prop_door_rotating</c> can operate, for door slabs with a handle position.</summary>
     /// <remarks>Like <see cref="RegularVariant"/>, the run's input identity leaves this out.</remarks>
     public bool DoorVariant { get; init; }

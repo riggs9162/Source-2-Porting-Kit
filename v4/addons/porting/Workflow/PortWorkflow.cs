@@ -91,7 +91,7 @@ public static class PortWorkflow
     {
         return string.Join('|', options.Sources, Location(options.Project), options.Namespace, options.ModelType, Location(options.MaterialSource),
             Location(options.VrfExecutable), Location(options.Compiler), Location(options.Game), options.IncludeSourceAnimations, options.EmitNormal, options.ModelNormals, options.FoliageSway, options.Resolution,
-            options.StaticVariant, options.StaticResolution, options.SkyboxVariant, options.SkyboxResolution, options.SkyboxScale, options.CreatePlayermodels, options.Install, Location(options.GmodAddons), Location(options.AddonFolder), options.LoopAnimations, options.AnimationList, options.SourceScript, options.ExtraSkins, options.TextureSizes, options.HardEdges, options.CollisionSizeLimit, options.StaticOnly);
+            options.StaticVariant, options.StaticResolution, options.SkyboxVariant, options.SkyboxResolution, options.SkyboxScale, options.CreatePlayermodels, options.Install, Location(options.GmodAddons), Location(options.AddonFolder), options.LoopAnimations, options.AnimationList, options.SourceScript, options.ExtraSkins, options.TextureSizes, options.HardEdges, options.CollisionSizeLimit, options.StaticOnly, options.SourceFacing);
     }
 
     /// <summary>Stamps selected archives and companions by size and time, without walking an entire game.</summary>
@@ -283,6 +283,7 @@ public static class PortWorkflow
         Drop("static texture size", item => item.StaticResolution, kind => kind == "static_materials");
         Drop("skybox texture size", item => item.SkyboxResolution, kind => kind == "skybox_materials");
         Drop("skybox scale", item => item.SkyboxScale, kind => kind == "skybox");
+        Drop("source facing", item => item.SourceFacing, kind => kind is "native" or "static" or "skybox");
         Drop("door sound prefix", item => item.DoorSoundPrefix, kind => kind == "door");
         Drop("loop animations", item => item.LoopAnimations, kind => kind == "native");
         Drop("extra skins", item => item.ExtraSkins, kind => kind is "native" or "static" or "skybox" or "door");

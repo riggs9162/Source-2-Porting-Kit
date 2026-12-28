@@ -163,7 +163,8 @@ event names in the `door` block of the model's `prop-report.json`, without the p
 `soundscapes/port` as `events`, with the same text as `event_prefix` and with `mono` on, because
 Source 1 does not place stereo sounds in the world, and with `one_shot` at `750`, so the movement
 loop ends with the swing. `loop_animations` takes sequence names to loop, one per
-line or `*`, and `extra_skins` takes `model: skin, skin` lines that add skins copied
+line or `*`. `source_facing` (off by default) makes static and skybox props face as their source
+does; without it studiomdl leaves them a quarter turn from it. `extra_skins` takes `model: skin, skin` lines that add skins copied
 from a prop's default materials. `texture_sizes` takes `model: size` or
 `model: size, static size` or `model: size, static size, skybox size` lines that
 override the texture caps for one model. `animation_list` limits the exported clips to the

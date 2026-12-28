@@ -345,7 +345,7 @@ public sealed class NativeStages(ISettings settings) : IWorkflowStages
             (qc, animationQc, files, report, warnings) = PlayermodelPort.Port(source, destination, modelname, cdmaterials, options.AnimationCache.Length > 0 ? options.AnimationCache : null, friction, options.IncludeSourceAnimations, context);
         else if (kind == "prop")
             (qc, files, report, warnings) = PropPort.Port(source, destination, modelname, cdmaterials, context, variant is ModelVariant.Static or ModelVariant.Skybox, overrides,
-                variant == ModelVariant.Skybox ? options.SkyboxScale : 0, MaterialSources(options, asset));
+                variant == ModelVariant.Skybox ? options.SkyboxScale : 0, MaterialSources(options, asset), options.SourceFacing);
         else (qc, files, report, warnings) = RagdollPort.Port(source, destination, modelname, cdmaterials, options.IncludeSourceAnimations, friction, context, overrides);
         if (variant != ModelVariant.Player && asset.CompiledInput && options.MaterialSource.Length == 0)
             warnings.AddRange(QcWriter.AddRenderFlags(qc, VmatParser.ParseAll(VmatParser.FindVmats(MaterialSources(options, asset)))));

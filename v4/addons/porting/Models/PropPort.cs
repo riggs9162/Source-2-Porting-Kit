@@ -161,20 +161,24 @@ public static partial class PropPort
         return parent == "." ? folder : $"{folder}{parent}/";
     }
 
+    /// <summary>Cancels the quarter turn studiomdl gives a model, so a static prop faces as its source does.</summary>
+    private const string SourceFacingOrigin = "$origin 0 0 0 -90";
+
     /// <summary>Pins the exact model name and material search paths, then appends LOD declarations.</summary>
     /// <param name="scale">Shrinks every mesh the QC loads by this factor when above 1. <c>$scale</c> applies to the
     /// meshes loaded after it, so it goes straight after <c>$modelname</c>, ahead of every body, sequence and LOD.</param>
-    private static void RewriteQc(string qc, string modelname, IEnumerable<string> materialPaths, IEnumerable<string> extraLines, bool dropBodies, int scale = 0)
+    private static void RewriteQc(string qc, string modelname, IEnumerable<string> materialPaths, IEnumerable<string> extraLines, bool dropBodies, int scale = 0, bool sourceFacing = false)
     {
         var paths = string.Join(' ', materialPaths.Select(path => $"\"{path}\""));
         var lines = new List<string>();
         foreach (var line in PythonText.SplitLines(PythonText.Read(qc)))
         {
-            if (line.StartsWith("$scale ", StringComparison.Ordinal)) continue;
+            if (line.StartsWith("$scale ", StringComparison.Ordinal) || line == SourceFacingOrigin) continue;
             if (line.StartsWith("$modelname ", StringComparison.Ordinal))
             {
                 lines.Add($"$modelname \"{modelname}\"");
                 if (scale > 1) lines.Add($"$scale {Fmt.G(1.0 / scale)}");
+                if (sourceFacing) lines.Add(SourceFacingOrigin);
             }
             else if (line.StartsWith("$cdmaterials ", StringComparison.Ordinal)) lines.Add($"$cdmaterials {paths}");
             else if (!dropBodies || !line.StartsWith("$body ", StringComparison.Ordinal)) lines.Add(line);
@@ -299,7 +303,7 @@ public static partial class PropPort
     /// <param name="materialRoot">The extracted VMATs. A static mesh Source 2 painted between two blend layers reads its blends
     /// here and moves its layer B faces onto <c>&lt;material&gt;_layer_b</c>, listed under <c>material_layers</c> in the report.</param>
     public static PropPortResult Port(string glbPath, string outDir, string modelname, string cdmaterials = "models/", PortContext? context = null, bool staticVariant = false,
-        ModelOverrides? overrides = null, int skyboxScale = 0, string? materialRoot = null)
+        ModelOverrides? overrides = null, int skyboxScale = 0, string? materialRoot = null, bool sourceFacing = false)
     {
         var skybox = skyboxScale > 0;
         staticVariant |= skybox;
@@ -334,7 +338,7 @@ public static partial class PropPort
         if (tokens.Select(Resources.AddonMaterial).Distinct(StringComparer.Ordinal).Count() != tokens.Count)
             throw new InvalidDataException("Material resources collide once their models/ root is dropped: " + string.Join(", ", tokens));
         var materialPaths = tokens.Select(token => SearchPath(cdmaterials, Resources.UnderRoot(cdmaterials, Resources.AddonMaterial(token)))).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
-        RewriteQc(ported.Qc, modelname, materialPaths, ported.LodLines, ported.Partitioned, skyboxScale);
+        RewriteQc(ported.Qc, modelname, materialPaths, ported.LodLines, ported.Partitioned, skyboxScale, sourceFacing && !animated);
         var families = new JsonArray(modelSet.Skins.Select(skin => (JsonNode?)new JsonObject
         {
             ["name"] = skin.Name, ["materials"] = new JsonArray(skin.Materials.Select(material => (JsonNode?)material).ToArray())
