@@ -397,10 +397,12 @@ public sealed class MaterialPortTool : ITool
         foreach (var entry in entries)
         {
             run.Port.Check();
-            if (!entry.Buildable)
+            if (!entry.Buildable || entry.Decal && DecalMaterial.LostOpacity(entry))
             {
                 failed = true;
-                layers.Add(new JsonObject { ["name"] = entry.Name, ["layer"] = entry.Layer, ["status"] = "failed", ["reason"] = "no authored colour map or constant", ["warnings"] = Strings(entry.Warnings) });
+                var reason = entry.Buildable ? "the decal's opacity map is not in the pack, so it would be a solid rectangle" : "no authored colour map or constant";
+                run.Tool.Log($"{prepared.Resource}: {reason}", LogLevel.Error);
+                layers.Add(new JsonObject { ["name"] = entry.Name, ["layer"] = entry.Layer, ["status"] = "failed", ["reason"] = reason, ["warnings"] = Strings(entry.Warnings) });
                 continue;
             }
             var surfaceprop = BrushMaterials.Source1Surfaceprop(entry.Surfaceprop);
@@ -410,12 +412,14 @@ public sealed class MaterialPortTool : ITool
             if (sheet is not null && HotspotSheet.SharesLayerUvs(prepared.Vmat, entry.Layer)) options.Hotspot = sheet;
             var materialPath = Resources.UnderNamespace(run.Namespace, entry.RelDir);
             var folder = Path.Combine(run.Output, "materials", materialPath);
-            var result = MaterialBuilder.Build(entry.ToSource(includeTint: false), folder, entry.Name, materialPath, options, run.Port.For(entry.Name));
+            var result = entry.Decal && DecalMaterial.NeedsOwnShader(entry.DecalBlend)
+                ? DecalMaterial.Build(entry, folder, materialPath, options, run.Port.For(entry.Name))
+                : MaterialBuilder.Build(entry.ToSource(includeTint: false), folder, entry.Name, materialPath, options, run.Port.For(entry.Name));
             built.Add(result);
             var missing = entry.Warnings.Where(warning => warning.StartsWith("missing:", StringComparison.Ordinal) || warning.StartsWith("ambiguous:", StringComparison.Ordinal)).ToList();
             var adapted = entry.Warnings.Where(warning => warning.StartsWith("adapted:", StringComparison.Ordinal)).ToList();
             if (entry.Shader.Contains("parallax")) adapted.Add("Source 2 parallax is represented by base colour and tangent normals");
-            if (entry.Decal) adapted.Add("Source 2 projected decal adapted to a Source 1 decal/overlay");
+            if (entry.Decal) adapted.AddRange(DecalMaterial.Adaptations(entry));
             if (entry.Shader.Contains("glass")) adapted.Add("Source 2 glass effects adapted to stock brush transparency and cubemap reflection");
             if (entry.Selfillum) adapted.Add("Brush emission uses $selfillum from the base alpha; dynamic emissive flow is not reproduced");
             if (surfaceprop != entry.Surfaceprop) adapted.Add($"Surface property {entry.Surfaceprop} mapped to {surfaceprop}");
@@ -485,7 +489,8 @@ public sealed class MaterialPortTool : ITool
 
     private static MaterialOptions BrushOptions(VmatEntry entry, string surfaceprop, Run run) => new()
     {
-        ClampSize = run.Clamp, ToolSize = run.ToolSize, NormalStorage = run.NormalStorage, Branch = "gmod", Shader = "LightmappedGeneric", Surfaceprop = surfaceprop, Decal = entry.Decal, EmitNormal = entry.Has("normal"),
+        ClampSize = run.Clamp, ToolSize = run.ToolSize, NormalStorage = run.NormalStorage, Branch = "gmod", Shader = "LightmappedGeneric", Surfaceprop = surfaceprop, Decal = entry.Decal, DecalScale = entry.Decal ? width => DecalMaterial.Scale(entry, width) : null,
+        EmitNormal = entry.Has("normal") && !entry.Decal, BakeNormalDetail = entry.Decal && entry.Has("normal"),
         Translucent = entry.Translucent && !entry.Additive, Alphatest = entry.Alphatest, Additive = entry.Additive, AlphatestReference = entry.AlphatestReference ?? 0.5, TwoSided = entry.TwoSided,
         Tintable = false, NormalGreen = "flip", GlowMode = "selfillum", MetalDiffuseSuppression = MaterialDefaults.BrushMetalDiffuseSuppression
     };

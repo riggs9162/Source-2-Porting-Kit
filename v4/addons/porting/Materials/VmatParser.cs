@@ -105,7 +105,24 @@ public sealed class VmatEntry
     public MonitorScreen? Monitor { get; set; }
 
     public string Surfaceprop { get; init; } = "";
+    /// <summary>Whether the material is drawn over another surface. See <see cref="DecalMaterial.Is"/>.</summary>
     public bool Decal { get; init; }
+
+    /// <summary>How a decal combines with the surface under it.</summary>
+    public DecalBlend DecalBlend { get; init; }
+
+    /// <summary>A decal's authored width in world units, or null when the material names none.</summary>
+    public double? DecalWidth { get; init; }
+
+    /// <summary>F_LIT: an overlay whose colour takes the room's light before it is blended.</summary>
+    public bool Lit { get; init; }
+
+    /// <summary>g_flEmissiveBrightness of a projected decal, in exposure stops.</summary>
+    public double? EmissiveBrightness { get; init; }
+
+    /// <summary>g_vEmissiveTint of a projected decal.</summary>
+    public double[]? EmissiveTint { get; init; }
+
     public string Layer { get; set; } = "";
 
     public bool Has(string role) => Resolved.ContainsKey(role) || Constants.ContainsKey(role);
@@ -475,7 +492,7 @@ public static partial class VmatParser
             TexCoordScroll = Pair(vectors, "g_vTexCoordScrollSpeed") ?? (0.0, 0.0),
             Unlit = flags.GetValueOrDefault("F_UNLIT") == "1" || shader == MonitorScreen.Shader,
             SelfillumAlbedoFactor = Scalar("g_flSelfIllumAlbedoFactor"),
-            OpacityScale = Scalar("g_flOpacityScale"),
+            OpacityScale = DecalMaterial.CutoffScale(flags, Scalar) ?? Scalar("g_flOpacityScale"),
             AntiAliasedEdgeStrength = Scalar("g_flAntiAliasedEdgeStrength"),
             DetailMode = int.TryParse(flags.GetValueOrDefault("F_DETAIL_TEXTURE"), CultureInfo.InvariantCulture, out var detailMode) ? detailMode : 0,
             DetailScale = Pair(vectors, "g_vDetailTexCoordScale") ?? (1.0, 1.0),
@@ -499,7 +516,12 @@ public static partial class VmatParser
             ModelTintAmount = Scalar("g_flModelTintAmount"),
             ColorTint = Vec3("g_vColorTint"),
             Surfaceprop = surface.Success ? surface.Groups[1].Value : "",
-            Decal = shader.Contains("decal") || shader.Contains("overlay")
+            Decal = DecalMaterial.Is(shader, flags, path, translucent || flags.GetValueOrDefault("F_ALPHA_TEST") == "1"),
+            DecalBlend = DecalMaterial.BlendOf(shader, flags),
+            DecalWidth = DecalMaterial.WorldWidth(text),
+            Lit = flags.GetValueOrDefault("F_LIT") == "1",
+            EmissiveBrightness = Scalar("g_flEmissiveBrightness"),
+            EmissiveTint = Vec3("g_vEmissiveTint")
         };
         if (shader is "vr_glass.vfx" or "vr_glass_markable.vfx")
             entry.GlassTint = ParseRgba(rawKeys.GetValueOrDefault("GlassTintColor", ""))?[..3];

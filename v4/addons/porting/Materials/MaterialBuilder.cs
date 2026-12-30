@@ -233,6 +233,10 @@ public sealed class MaterialOptions
 
     public bool Tintable { get; set; }
     public bool Decal { get; set; }
+
+    /// <summary>World units per texture pixel for a decal, from the shipped width of its colour texture. Null leaves the engine's own scale.</summary>
+    public Func<int, double>? DecalScale { get; set; }
+
     public string GlowMode { get; set; } = "emissiveblend";
     public double EmissionScale { get; set; }
     public double ParallaxScale { get; set; }
@@ -822,7 +826,7 @@ public static class MaterialBuilder
             if (options.GenerateVmt)
             {
                 context.Check();
-                var extra = FakeExtraParams(source, options, name, materialPath, compute ? selfillum is not null : source.Has("selfillum") && !glowInBaseAlpha, energy, glowInBaseAlpha);
+                var extra = FakeExtraParams(source, options, name, materialPath, compute ? selfillum is not null : source.Has("selfillum") && !glowInBaseAlpha, energy, glowInBaseAlpha, maps.Width);
                 if (hotspot is not null) extra["%rectanglemap"] = $"{materialPath}/{name}";
                 if (tintable && extra.GetValueOrDefault("$selfillum") == "1")
                     result.Notes.Add("$selfillum breaks the $blendtintbybasealpha combo - switch the glow mode to Emissive Blend to keep the prop colourable");
@@ -859,10 +863,10 @@ public static class MaterialBuilder
     /// draws alpha-tested surfaces with alpha to coverage, so their edges stay soft under multisampling; $allowalphatocoverage
     /// does the same in Source 1 when MSAA is on and falls back to the hard cutout when it is off.</remarks>
     private static OrderedDictionary<string, string> FakeExtraParams(MaterialSource source, MaterialOptions options, string name, string materialPath, bool hasSelfillum,
-        EnergyFieldBake? energy, bool glowInBaseAlpha)
+        EnergyFieldBake? energy, bool glowInBaseAlpha, int width)
     {
         var extra = new OrderedDictionary<string, string>();
-        if (options.Decal) extra["$decal"] = "1";
+        if (options.Decal) foreach (var (key, value) in Vmt.DecalParams(options.DecalScale?.Invoke(width))) extra[key] = value;
         if (options.Translucent) extra["$translucent"] = "1";
         else if (options.Alphatest)
         {

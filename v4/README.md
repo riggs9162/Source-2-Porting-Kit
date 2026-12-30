@@ -240,11 +240,22 @@ A pack line that names a folder, such as `vpk:<vpk path>:materials/tiles/`, port
 every material under it.
 Every material becomes `LightmappedGeneric` with stock surface properties, every
 blend layer as its own material, and decals and glass kept. A material with an
-authored normal map always ships its `$bumpmap`. Brushes get no Phong, because the
+authored normal map ships its `$bumpmap`, except on a decal. Brushes get no Phong, because the
 brush shader cannot read a Phong exponent texture. Model materials are not ported
 here: the Model port builds them with their models. A namespace ending in
 the resource's own folder uses that folder once: `my_addon/tiles` with
 `materials/tiles/foo` gives `materials/my_addon/tiles/foo`.
+
+Decals and overlays are recognised by their shader, by `F_OVERLAY`, or by their name
+when they are see-through, and are blended the way Alyx blends them. Ordinary ones stay
+`LightmappedGeneric` with `$translucent`. Mod2x and multiply decals, such as graffiti,
+old blood and drips, become `DecalModulate`, with their opacity baked into an
+uncompressed colour so no rectangle shows around them. Emissive ones become
+`UnlitGeneric` with `$additive`. `$decalscale` gives each decal the world size its
+material names, whatever resolution it is ported at. A decal that names none gets a
+quarter of a unit for each pixel of the original texture, and the report says so. Decals
+ship no `$bumpmap`; their relief is baked lightly into the colour. One whose opacity map
+is missing from the pack fails instead of becoming a solid rectangle.
 
 A material Alyx blends by paint, such as `vr_simple_2way_blend` or a blend to a
 triplanar layer, also gets `<name>_blend.vmt`, a `WorldVertexTransition` holding both
@@ -280,7 +291,7 @@ scale and shifts in Hammer's 3D view and in the game. `$bumptransform` and
 `$envmapmasktransform` repeat the other maps to match. Hotspot rectangles drawn by
 hand belong at the smaller size. Materials with a ported hotspot sheet ignore this
 setting, because map editors fit faces to the sheet without applying the transform.
-Decals are sized by their texture, so they get a smaller `$decalscale` instead.
+Decals ignore it too, because their `$decalscale` already gives them their real size.
 
 A material whose `.vmat` names a hotspot sheet (`SubrectDefinition` under
 `ToolAttributes`) also gets `<name>.rect` beside its VMT, linked with `%rectanglemap`,
